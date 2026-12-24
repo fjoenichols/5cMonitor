@@ -1,0 +1,39 @@
+# Pushing a tag such as v0.1.0 tests and builds that version, then leaves a draft release
+# to look over and publish by hand.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check the tag matches Cargo.toml
+        shell: pwsh
+        run: |
+          $version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ($env:GITHUB_REF_NAME -ne "v$version") {
+            throw "The tag is $env:GITHUB_REF_NAME but Cargo.toml says $version"
+          }
+
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+
+      - name: Package
+        shell: pwsh
+        run: ./scripts/package.ps1 -Exe target/release/5cMonitor.exe -Version $env:GITHUB_REF_NAME
+
+      - name: Create a draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist/*).FullName --draft --verify-tag --generate-notes --title "5cMonitor $env:GITHUB_REF_NAME"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

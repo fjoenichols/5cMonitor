@@ -1,0 +1,33 @@
+"""Writes THIRD-PARTY-NOTICES.txt from the libraries linked into 5cMonitor.exe.
+
+Run from the project folder after changing dependencies: python scripts/third_party_notices.py
+"""
+
+import json
+import pathlib
+import subprocess
+
+
+def cargo(*args):
+    return subprocess.run(["cargo", *args], check=True, capture_output=True, encoding="utf-8").stdout
+
+
+tree = cargo("tree", "--locked", "-e", "normal,no-proc-macro", "--prefix", "none", "--format", "{p}")
+linked = {tuple(line.split()[:2]) for line in tree.splitlines() if line.strip()}
+packages = json.loads(cargo("metadata", "--locked", "--format-version", "1"))["packages"]
+
+by_licence = {}
+for p in packages:
+    if (p["name"], "v" + p["version"]) not in linked or p["name"] == "five-c-monitor":
+        continue
+    folder = pathlib.Path(p["manifest_path"]).parent
+    files = [f for f in folder.iterdir() if f.name.lower() in ("license-mit", "license-mit.txt", "license")]
+    if not files:
+        raise SystemExit(f"No MIT licence file found for {p['name']}")
+    text = files[0].read_text(encoding="utf-8").replace("\r\n", "\n").strip()
+    by_licence.setdefault(text, []).append(f"{p['name']} {p['version']}")
+
+parts = ["5cMonitor includes these open-source libraries, each used under the MIT licence."]
+for text, names in sorted(by_licence.items(), key=lambda item: item[1]):
+    parts.append("=" * 78 + "\n" + "\n".join(sorted(names)) + "\n" + "-" * 78 + "\n" + text)
+pathlib.Path("THIRD-PARTY-NOTICES.txt").write_text("\n\n".join(parts) + "\n", encoding="utf-8", newline="\n")
