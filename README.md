@@ -6,9 +6,9 @@ A small, faint card for Windows 11 that shows how hard your PC is working, witho
 
 - **CPU, RAM, GPU and VRAM** against their maximums, plus **GPU temperature** and **network speed**
 - A 60-second graph for each, updated every second
-- **Stays out of the way:** clicks pass straight through, and it sharpens when you point at it
-- **Hides itself** while something is fullscreen on its monitor
-- **Light:** measured at 0.04% CPU and about 28 MB of memory on a Ryzen 5 3600X
+- **Stays out of the way:** it sits on your desktop, behind your windows, and clicks pass straight through
+- **There when needed:** press **Ctrl+Alt+M** to bring it in front, and again to send it back
+- **Light:** measured at about 0.1% CPU and 28 MB of memory on a Ryzen 5 3600X
 - **Private:** makes no network connections and needs no admin rights
 
 > **GPU, VRAM and temperature need an NVIDIA card for now.** On other PCs those rows show `–`.
@@ -27,8 +27,9 @@ your download against the `.sha256` file on the release page, or build it yourse
 
 ## Use
 
-- **Ctrl+Alt+M**, or a click on the tray icon, hides and shows the card.
-- **Right-click the tray icon** to move the card, edit settings, stop it starting with Windows, or quit.
+- **Ctrl+Alt+M**, or a click on the tray icon, brings the card in front of your windows and sends it back.
+- On the desktop it's faint, and sharpens when you point at it.
+- **Right-click the tray icon** to move or hide the card, edit settings, stop it starting with Windows, or quit.
 - A number turns **amber** when it's high: 90% for load and memory, 80° for temperature.
 
 The hotkey, opacity and amber levels are in the settings file. Restart 5cMonitor after changing them.

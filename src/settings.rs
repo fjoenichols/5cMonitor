@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 pub const DEFAULT_FILE: &str = r#"# 5cMonitor settings. Restart 5cMonitor after changing them.
 
-# Hides and shows the card.
+# Brings the card in front of your windows, and sends it back.
 hotkey = "Ctrl+Alt+M"
 
 # How solid the card is, from 0.1 to 1.0.
