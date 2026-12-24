@@ -1,11 +1,24 @@
 //! Where the Card sits, surviving monitors that come and go.
 
-use crate::visibility::Rect;
 use serde::{Deserialize, Serialize};
 
 const MARGIN: f32 = 16.0;
 /// Clears the title-bar buttons of a maximised window.
 const TOP_MARGIN: f32 = 48.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl Rect {
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        x >= self.left && x < self.right && y >= self.top && y < self.bottom
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Monitor {

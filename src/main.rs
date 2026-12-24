@@ -2,6 +2,7 @@
 
 mod app;
 mod desktop;
+mod layer;
 mod metrics;
 mod placement;
 mod render;
@@ -9,7 +10,6 @@ mod sensors;
 mod settings;
 mod storage;
 mod tray;
-mod visibility;
 
 use windows::{
     Win32::{

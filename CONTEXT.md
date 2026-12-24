@@ -1,6 +1,6 @@
 # System Monitor Widget
 
-A small, always-present desktop card that shows how hard one Windows 11 PC is working, without getting in the way of other windows.
+A small card on the desktop that shows how hard one Windows 11 PC is working, without getting in the way of other windows.
 
 ## Language
 
@@ -10,21 +10,25 @@ A small, always-present desktop card that shows how hard one Windows 11 PC is wo
 The single small vertical panel that holds every Metric.
 _Avoid_: Window, overlay, panel, gadget
 
+**Behind**:
+The Card's normal place: on the desktop, under every other window.
+_Avoid_: Back, bottom, pinned to desktop
+
+**In Front**:
+The Card is over every other window because the user asked to see it. It stays there until sent back.
+_Avoid_: Topmost, raised, shown
+
+**Hidden**:
+The Card is not on screen at all, although the widget is still running. A Card covered by a window is Behind, not Hidden.
+_Avoid_: Closed, minimised, off
+
 **Resting**:
-The Card's normal state: visible above other windows, but faint.
+The Card's normal, faint look while it is Behind.
 _Avoid_: Idle, inactive, dimmed
 
 **Focused**:
-The Card at full clarity because the pointer is over it. It says nothing about keyboard focus.
+The Card at full clarity, because the pointer is over it or it is In Front. It says nothing about keyboard focus.
 _Avoid_: Active, hovered, selected
-
-**Hidden**:
-The Card is not visible at all, although the widget is still running.
-_Avoid_: Closed, minimised, off
-
-**Suppressed**:
-Not visible because a fullscreen app occupies the Card's monitor. Unlike Hidden, the user did not ask for it, and it ends when the fullscreen app does.
-_Avoid_: Auto-hidden, paused
 
 **Locked**:
 The Card's normal state, in which clicks pass through to whatever is beneath it.

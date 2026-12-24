@@ -1,5 +1,6 @@
 //! The notification-area icon, its messages and its menu.
 
+use crate::layer::Layer;
 use windows::{
     Win32::{
         Foundation::{HWND, POINT},
@@ -13,7 +14,8 @@ pub const TRAY_MESSAGE: u32 = WM_APP + 1;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
-    Toggle = 1,
+    ToggleFront = 1,
+    ToggleHidden,
     Move,
     StartWithWindows,
     EditSettings,
@@ -92,7 +94,7 @@ impl Drop for Tray {
 }
 
 /// Runs its own message loop, so no app state may be borrowed while it is open.
-pub fn choose(window: HWND, visible: bool, moving: bool, starts: bool) -> Option<Command> {
+pub fn choose(layer: Layer, moving: bool, starts: bool) -> Option<Command> {
     use Command::*;
     let check = |on| if on { MF_CHECKED } else { MENU_ITEM_FLAGS(0) };
     unsafe {
@@ -100,7 +102,10 @@ pub fn choose(window: HWND, visible: bool, moving: bool, starts: bool) -> Option
         let add = |command: Command, flags: MENU_ITEM_FLAGS, text| {
             let _ = AppendMenuW(menu, MF_STRING | flags, command as usize, text);
         };
-        add(Toggle, check(false), if visible { w!("Hide") } else { w!("Show") });
+        let front = layer == Layer::InFront;
+        add(ToggleFront, check(false), if front { w!("Send to back") } else { w!("Bring to front") });
+        let hidden = layer == Layer::Hidden;
+        add(ToggleHidden, check(false), if hidden { w!("Show") } else { w!("Hide") });
         add(Move, check(moving), w!("Move"));
         add(StartWithWindows, check(starts), w!("Start with Windows"));
         add(EditSettings, check(false), w!("Edit settings"));
@@ -109,10 +114,17 @@ pub fn choose(window: HWND, visible: bool, moving: bool, starts: bool) -> Option
 
         let mut at = POINT::default();
         let _ = GetCursorPos(&mut at);
-        // Without this the menu stays open when the user clicks elsewhere.
-        let _ = SetForegroundWindow(window);
-        let picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, window, None);
+        // The menu only closes on an outside click if its owner is the foreground window. Using the
+        // Card as owner would pull it in front of other windows.
+        let none = WINDOW_EX_STYLE(0);
+        let owner =
+            CreateWindowExW(none, w!("Static"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None).ok()?;
+        let _ = SetForegroundWindow(owner);
+        let picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, owner, None);
         let _ = DestroyMenu(menu);
-        [Toggle, Move, StartWithWindows, EditSettings, Quit].into_iter().find(|c| *c as i32 == picked.0)
+        let _ = DestroyWindow(owner);
+        [ToggleFront, ToggleHidden, Move, StartWithWindows, EditSettings, Quit]
+            .into_iter()
+            .find(|c| *c as i32 == picked.0)
     }
 }

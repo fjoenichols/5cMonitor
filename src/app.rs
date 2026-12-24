@@ -2,14 +2,14 @@
 
 use crate::{
     desktop,
+    layer::Layer,
     metrics::Board,
-    placement::{self, Monitor, Position},
+    placement::{self, Monitor, Position, Rect},
     render::{self, Look, Renderer},
     sensors::Sensors,
     settings::{Hotkey, Settings},
     storage,
     tray::{self, Command, TRAY_MESSAGE, Tray},
-    visibility::{Rect, Visibility},
 };
 use std::cell::{Cell, RefCell};
 use windows::{
@@ -45,7 +45,11 @@ struct App {
     board: Board,
     renderer: Renderer,
     tray: Tray,
-    visibility: Visibility,
+    layer: Layer,
+    /// What was last asked of Windows, which differs from `layer` while Moving.
+    applied: Layer,
+    /// The window the user was last working in.
+    foreground: HWND,
     monitors: Vec<Monitor>,
     position: Option<Position>,
     /// Where the Card is now, and at what scale.
@@ -54,7 +58,6 @@ struct App {
     opacity: f32,
     focused: bool,
     moving: bool,
-    shown: bool,
 }
 
 pub fn run() -> Result<()> {
@@ -71,7 +74,7 @@ pub fn run() -> Result<()> {
         RegisterClassW(&class);
         TASKBAR_CREATED.set(RegisterWindowMessageW(w!("TaskbarCreated")));
         let window = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class.lpszClassName,
             w!("5cMonitor"),
             WS_POPUP,
@@ -114,15 +117,15 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: L
             });
         }
         WM_HOTKEY => {
-            with_app(|a| a.command(Command::Toggle));
+            with_app(|a| a.command(Command::ToggleFront));
         }
         TRAY_MESSAGE => match l.0 as u32 & 0xFFFF {
             NIN_SELECT | NIN_KEYSELECT => {
-                with_app(|a| a.command(Command::Toggle));
+                with_app(|a| a.command(Command::ToggleFront));
             }
             WM_CONTEXTMENU => {
-                if let Some((visible, moving)) = with_app(|a| (a.shown, a.moving))
-                    && let Some(c) = tray::choose(window, visible, moving, storage::starts_with_windows())
+                if let Some((layer, moving)) = with_app(|a| (a.layer, a.moving))
+                    && let Some(c) = tray::choose(layer, moving, storage::starts_with_windows())
                 {
                     with_app(|a| a.command(c));
                 }
@@ -135,7 +138,11 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: L
             with_app(App::dropped);
         }
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => MONITORS_CHANGED.set(true),
-        WM_DESTROY => unsafe { PostQuitMessage(0) },
+        WM_DESTROY => unsafe {
+            // An open tray menu would keep the app running.
+            let _ = EndMenu();
+            PostQuitMessage(0);
+        },
         _ if message == TASKBAR_CREATED.get() => {
             with_app(|a| a.tray.explorer_restarted());
         }
@@ -167,7 +174,9 @@ impl App {
             board: Board::default(),
             renderer: Renderer::new()?,
             tray,
-            visibility: Visibility::default(),
+            layer: Layer::default(),
+            applied: Layer::Hidden,
+            foreground: HWND::default(),
             monitors: desktop::monitors(),
             position: storage::load_position(),
             rect: Rect { left: 0, top: 0, right: 0, bottom: 0 },
@@ -176,7 +185,6 @@ impl App {
             settings,
             focused: false,
             moving: false,
-            shown: false,
         })
     }
 
@@ -190,15 +198,14 @@ impl App {
         self.draw();
     }
 
-    /// Puts the Card where it belongs, on screen or not.
+    /// Puts the Card where it belongs, among the monitors and among other windows.
     fn update(&mut self) {
         if self.moving {
-            return self.set_shown(true);
+            return self.apply(Layer::InFront);
         }
         let Some(placed) = placement::place(self.position.as_ref(), &self.monitors, render::SIZE_DIP) else {
-            return self.set_shown(false);
+            return self.apply(Layer::Hidden);
         };
-        self.visibility.set_fullscreen(desktop::fullscreen_on(placed.monitor));
         let (width, height) = render::pixel_size(placed.monitor.scale);
         let rect = Rect { left: placed.x, top: placed.y, right: placed.x + width, bottom: placed.y + height };
         self.scale = placed.monitor.scale;
@@ -207,32 +214,49 @@ impl App {
             let flags = SWP_NOACTIVATE | SWP_NOZORDER;
             let _ = unsafe { SetWindowPos(self.window, None, rect.left, rect.top, width, height, flags) };
         }
-        self.set_shown(self.visibility.visible());
+        self.apply(self.layer);
+        self.sink();
     }
 
-    fn set_shown(&mut self, shown: bool) {
-        if shown == self.shown {
+    fn apply(&mut self, layer: Layer) {
+        let before = std::mem::replace(&mut self.applied, layer);
+        if layer == before {
             return;
         }
-        self.shown = shown;
         unsafe {
-            if shown {
-                self.focused = false;
-                self.opacity = self.target_opacity();
-                self.draw();
-                let flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW;
-                let _ = SetWindowPos(self.window, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
-                SetTimer(Some(self.window), POINTER, 100, None);
-            } else {
+            if layer == Layer::Hidden {
                 let _ = ShowWindow(self.window, SW_HIDE);
                 let _ = KillTimer(Some(self.window), POINTER);
                 let _ = KillTimer(Some(self.window), FADE);
+                return;
+            }
+            let flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+            if layer == Layer::InFront {
+                let _ = SetWindowPos(self.window, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+            } else {
+                // Also ends being topmost. `sink` then lifts it over the desktop if need be.
+                let _ = SetWindowPos(self.window, Some(HWND_BOTTOM), 0, 0, 0, 0, flags);
+            }
+            if before == Layer::Hidden {
+                self.focused = false;
+                self.opacity = self.target_opacity();
+                self.draw();
+                let _ = ShowWindow(self.window, SW_SHOWNOACTIVATE);
+                SetTimer(Some(self.window), POINTER, 100, None);
+            } else {
+                self.start_fade();
             }
         }
     }
 
+    fn sink(&self) {
+        if self.applied == Layer::Behind {
+            desktop::sink(self.window);
+        }
+    }
+
     fn draw(&mut self) {
-        if self.shown {
+        if self.applied != Layer::Hidden {
             let rows = self.board.rows(self.settings.thresholds());
             let look = Look { opacity: self.opacity, moving: self.moving };
             // A failed frame is replaced a second later.
@@ -241,7 +265,7 @@ impl App {
     }
 
     fn target_opacity(&self) -> f32 {
-        if self.focused || self.moving {
+        if self.focused || self.applied == Layer::InFront {
             self.settings.focused_opacity
         } else {
             self.settings.resting_opacity
@@ -250,6 +274,12 @@ impl App {
 
     /// The Card ignores the mouse, so Windows never tells it about hovering.
     fn follow_pointer(&mut self) {
+        // Window order mostly changes when another window comes to the front.
+        let foreground = unsafe { GetForegroundWindow() };
+        if foreground != self.foreground {
+            self.foreground = foreground;
+            self.sink();
+        }
         let focused = desktop::pointer().is_some_and(|(x, y)| self.rect.contains(x, y));
         if focused != self.focused {
             self.focused = focused;
@@ -274,14 +304,19 @@ impl App {
 
     fn command(&mut self, command: Command) {
         match command {
-            Command::Toggle => {
+            Command::ToggleFront => {
                 self.set_moving(false);
-                self.visibility.toggle();
+                self.layer = self.layer.toggle_front();
+                self.update();
+            }
+            Command::ToggleHidden => {
+                self.set_moving(false);
+                self.layer = self.layer.toggle_hidden();
                 self.update();
             }
             Command::Move => {
-                if !self.moving {
-                    self.visibility.show();
+                if self.layer == Layer::Hidden {
+                    self.layer = Layer::Behind;
                 }
                 self.set_moving(!self.moving);
                 self.update();
@@ -312,7 +347,6 @@ impl App {
             let style = if moving { style & !through } else { style | through };
             SetWindowLongPtrW(self.window, GWL_EXSTYLE, style);
         }
-        self.start_fade();
     }
 
     /// The user let go after a drag: remember the spot and go back to Locked.

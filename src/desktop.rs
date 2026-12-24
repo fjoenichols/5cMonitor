@@ -1,25 +1,19 @@
-//! What's on the desktop around the Card: monitors, fullscreen apps and the pointer.
+//! What's around the Card: monitors, other windows and the pointer.
 
-use crate::{
-    placement::Monitor,
-    visibility::{AppWindow, Rect, has_fullscreen},
-};
+use crate::placement::{Monitor, Rect};
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, POINT, RECT},
-        Graphics::{
-            Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
-            Gdi::{
-                DISPLAY_DEVICEW, EnumDisplayDevicesW, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR,
-                MONITORINFOEXW,
-            },
+        Graphics::Gdi::{
+            DISPLAY_DEVICEW, EnumDisplayDevicesW, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR,
+            MONITORINFOEXW,
         },
         UI::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             WindowsAndMessaging::*,
         },
     },
-    core::{BOOL, PCWSTR},
+    core::{BOOL, PCWSTR, w},
 };
 
 fn rect(r: RECT) -> Rect {
@@ -67,55 +61,43 @@ pub fn monitors() -> Vec<Monitor> {
     out
 }
 
-pub fn fullscreen_on(monitor: &Monitor) -> bool {
-    unsafe extern "system" fn add(window: HWND, out: LPARAM) -> BOOL {
-        unsafe {
-            let out = &mut *(out.0 as *mut Vec<AppWindow>);
-            out.extend(app_window(window));
+/// Puts `card` under every other window but over the desktop. "Show desktop" lifts the desktop
+/// above ordinary windows, so this has to be repeated for the Card to stay visible.
+pub fn sink(card: HWND) {
+    struct Search {
+        card: HWND,
+        /// The Card and the visible windows over the desktop, front to back.
+        over_desktop: Vec<HWND>,
+    }
+    unsafe extern "system" fn look(window: HWND, out: LPARAM) -> BOOL {
+        let search = unsafe { &mut *(out.0 as *mut Search) };
+        let visible = unsafe { IsWindowVisible(window) }.as_bool();
+        if visible && is_desktop(window) {
+            return false.into(); // Stop here.
+        }
+        if visible || window == search.card {
+            search.over_desktop.push(window);
         }
         true.into()
     }
-    let mut windows: Vec<AppWindow> = vec![];
+    let mut search = Search { card, over_desktop: vec![] };
     unsafe {
-        let _ = EnumWindows(Some(add), LPARAM(&raw mut windows as isize));
+        let _ = EnumWindows(Some(look), LPARAM(&raw mut search as isize));
+        let lowest = search.over_desktop.last().copied();
+        if lowest != Some(card) {
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+            let _ = SetWindowPos(card, Some(lowest.unwrap_or(HWND_TOP)), 0, 0, 0, 0, flags);
+        }
     }
-    has_fullscreen(&windows, &monitor.bounds, &monitor.work_area)
 }
 
-fn app_window(window: HWND) -> Option<AppWindow> {
+/// The window holding the desktop icons.
+fn is_desktop(window: HWND) -> bool {
+    let mut class = [0u16; 64];
     unsafe {
-        if !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() {
-            return None;
-        }
-        // Overlays such as NVIDIA's cover the whole screen but show nothing.
-        let extended = WINDOW_EX_STYLE(GetWindowLongPtrW(window, GWL_EXSTYLE) as u32);
-        if extended.0 & (WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE).0 != 0 {
-            return None;
-        }
-        let mut bounds = RECT::default();
-        GetWindowRect(window, &mut bounds).ok()?;
-        // Apps suspended or on another virtual desktop count as visible but are "cloaked".
-        let mut cloaked = 0u32;
-        let _ = DwmGetWindowAttribute(window, DWMWA_CLOAKED, &raw mut cloaked as *mut _, 4);
-        if cloaked != 0 {
-            return None;
-        }
-        let mut class = [0u16; 64];
         GetClassNameW(window, &mut class);
-        // The desktop, the taskbar, and Alt+Tab or Task View.
-        if matches!(
-            from_wide(&class).as_str(),
-            "Progman"
-                | "WorkerW"
-                | "Shell_TrayWnd"
-                | "Shell_SecondaryTrayWnd"
-                | "XamlExplorerHostIslandWindow"
-        ) {
-            return None;
-        }
-        let style = GetWindowLongPtrW(window, GWL_STYLE) as u32;
-        let maximised = IsZoomed(window).as_bool() && style & WS_CAPTION.0 == WS_CAPTION.0;
-        Some(AppWindow { rect: rect(bounds), maximised })
+        matches!(from_wide(&class).as_str(), "Progman" | "WorkerW")
+            && FindWindowExW(Some(window), None, w!("SHELLDLL_DefView"), None).is_ok()
     }
 }
 
