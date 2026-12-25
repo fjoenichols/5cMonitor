@@ -7,7 +7,7 @@ A small card on the desktop that shows how hard one Windows 11 PC is working, wi
 ### Presence
 
 **Card**:
-The single small vertical panel that holds every Metric.
+The single small vertical panel that holds the Metrics the user chose to show.
 _Avoid_: Window, overlay, panel, gadget
 
 **Behind**:
@@ -41,7 +41,7 @@ _Avoid_: Unlocked, edit mode
 ### Measurements
 
 **Metric**:
-One kind of measurement shown on the Card, such as CPU load or GPU temperature.
+One kind of measurement, such as CPU load or drive health. The Card shows only the chosen ones.
 _Avoid_: Stat, sensor, counter
 
 **Reading**:
@@ -72,6 +72,22 @@ _Avoid_: Bandwidth, usage, network speed
 The share of time a disk is busy. The Card shows the busiest disk's. It is not how full a disk is.
 _Avoid_: Disk usage, disk space
 
+**Space**:
+How full a drive letter is. The Card shows the fullest fixed drive.
+_Avoid_: Disk usage, Disk Load
+
+**Latency**:
+How long a disk takes to complete one operation. The Card shows the slowest disk's. It says nothing about the network.
+_Avoid_: Ping, lag, response time
+
+**Ping**:
+How long the internet takes to answer. When it doesn't, the Card names what is out of reach: the router or the internet.
+_Avoid_: Latency, lag
+
+**Commit**:
+Memory Windows has promised to apps, whether or not they use it yet. Its Capacity is RAM plus the page file.
+_Avoid_: Virtual memory, RAM
+
 **IOPS**:
 Disk operations completed each second, with reads and writes counted apart.
 _Avoid_: Disk speed, disk throughput
@@ -85,5 +101,5 @@ A network adapter backed by real hardware, as opposed to one created by WSL, Hyp
 _Avoid_: Interface, connection
 
 **High**:
-The state of a Metric whose Reading is at or above its amber threshold. Throughput and IOPS are never High.
+The state of a Metric that needs a look: its Reading is at or above its amber threshold, or reports any problem. Throughput, IOPS, uptime and the busiest apps are never High.
 _Avoid_: Alert, warning, critical

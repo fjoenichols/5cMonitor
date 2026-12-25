@@ -1,13 +1,18 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod app;
+mod background;
+mod checks;
+mod counters;
 mod desktop;
 mod endpoint;
 mod exporter;
 mod layer;
 mod metrics;
+mod password;
 mod placement;
 mod render;
+mod security;
 mod sensors;
 mod settings;
 mod storage;

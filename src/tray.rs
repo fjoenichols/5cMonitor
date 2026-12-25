@@ -19,6 +19,7 @@ pub enum Command {
     Move,
     StartWithWindows,
     Endpoint,
+    EndpointPassword,
     EditSettings,
     Quit,
 }
@@ -110,6 +111,7 @@ pub fn choose(layer: Layer, moving: bool, starts: bool, endpoint: bool) -> Optio
         add(Move, check(moving), w!("Move"));
         add(StartWithWindows, check(starts), w!("Start with Windows"));
         add(Endpoint, check(endpoint), w!("Prometheus endpoint"));
+        add(EndpointPassword, check(false), w!("Set endpoint password..."));
         add(EditSettings, check(false), w!("Edit settings"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         add(Quit, check(false), w!("Quit"));
@@ -125,8 +127,16 @@ pub fn choose(layer: Layer, moving: bool, starts: bool, endpoint: bool) -> Optio
         let picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, owner, None);
         let _ = DestroyMenu(menu);
         let _ = DestroyWindow(owner);
-        [ToggleFront, ToggleHidden, Move, StartWithWindows, Endpoint, EditSettings, Quit]
-            .into_iter()
-            .find(|c| *c as i32 == picked.0)
+        let all = [
+            ToggleFront,
+            ToggleHidden,
+            Move,
+            StartWithWindows,
+            Endpoint,
+            EndpointPassword,
+            EditSettings,
+            Quit,
+        ];
+        all.into_iter().find(|c| *c as i32 == picked.0)
     }
 }

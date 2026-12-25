@@ -2,9 +2,14 @@
 
 use crate::{
     placement::Position,
-    settings::{DEFAULT_FILE, Settings},
+    settings::{DEFAULT_FILE, Settings, with_password, with_show_block},
 };
-use std::{ffi::c_void, fs, io::ErrorKind, path::PathBuf};
+use std::{
+    ffi::c_void,
+    fs,
+    io::{self, ErrorKind},
+    path::PathBuf,
+};
 use windows::{
     Win32::System::Registry::*,
     core::{HSTRING, PCWSTR, w},
@@ -24,11 +29,17 @@ pub struct Loaded {
     pub problem: Option<String>,
 }
 
-/// Never touches an existing settings file, however broken.
+/// The only change made to an existing settings file is to add the `show` list if it has none.
 pub fn load_settings() -> Loaded {
     let (settings, first_run, problem) = match fs::read_to_string(settings_path()) {
         Ok(text) => match Settings::parse(&text) {
-            Ok(s) => (s, false, None),
+            Ok(s) => {
+                // Failing to add it changes nothing: the usual lines are shown, and it's tried again next time.
+                if let Some(text) = with_show_block(&text) {
+                    let _ = replace_settings(&text);
+                }
+                (s, false, None)
+            }
             Err(e) => (Settings::default(), false, Some(e)),
         },
         Err(e) if e.kind() == ErrorKind::NotFound => {
@@ -38,6 +49,19 @@ pub fn load_settings() -> Loaded {
         Err(e) => (Settings::default(), false, Some(e.to_string())),
     };
     Loaded { settings, first_run, problem }
+}
+
+/// All or nothing, so that a power cut can't leave half a file.
+fn replace_settings(text: &str) -> io::Result<()> {
+    let new = folder().join("settings.toml.new");
+    fs::write(&new, text)?;
+    fs::rename(new, settings_path())
+}
+
+/// Saves the endpoint's user name and password hash, or removes them.
+pub fn save_password(password: Option<(&str, &str)>) -> bool {
+    let changed = fs::read_to_string(settings_path()).ok().and_then(|text| with_password(&text, password));
+    changed.is_some_and(|text| replace_settings(&text).is_ok())
 }
 
 pub fn load_position() -> Option<Position> {
@@ -53,7 +77,7 @@ pub fn save_position(p: &Position) {
 }
 
 /// The endpoint is on while this file exists. The settings file belongs to the user, so the tray
-/// menu doesn't rewrite it.
+/// menu only writes passwords there.
 fn endpoint_marker() -> PathBuf {
     folder().join("endpoint-on")
 }

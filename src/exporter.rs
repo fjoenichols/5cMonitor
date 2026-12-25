@@ -1,7 +1,7 @@
 //! Writes Readings in Prometheus' text format.
 
-use crate::metrics::{Disk, Readings};
-use std::{collections::BTreeMap, fmt::Write};
+use crate::metrics::{Backup, Disk, Readings, ServiceState};
+use std::{collections::BTreeMap, fmt::Write, time::SystemTime};
 
 /// Counters since 5cMonitor started. Prometheus works out rates from these, so nothing that
 /// happens between two of its visits is missed.
@@ -9,6 +9,7 @@ use std::{collections::BTreeMap, fmt::Write};
 pub struct Totals {
     received: f64,
     sent: f64,
+    network_errors: u64,
     disks: BTreeMap<String, DiskTotals>,
 }
 
@@ -26,6 +27,7 @@ impl Totals {
             self.received += net.down * seconds;
             self.sent += net.up * seconds;
         }
+        self.network_errors += r.net_errors.map_or(0, |e| e.new);
         for d in r.disks.iter().flatten() {
             let total = self.disks.entry(d.name.clone()).or_default();
             total.busy_seconds += d.load / 100.0 * seconds;
@@ -34,7 +36,8 @@ impl Totals {
         }
     }
 
-    /// Unavailable Metrics are left out, as Prometheus expects.
+    /// Unavailable Metrics are left out, as Prometheus expects. So are the busiest apps: their names
+    /// are private, and each would start a new series.
     pub fn render(&self, r: &Readings) -> String {
         let mut out = Page::default();
         out.metric("build_info", "gauge", "The version of 5cMonitor.");
@@ -60,11 +63,16 @@ impl Totals {
         let disks = r.disks.as_deref().unwrap_or_default();
         let total = |d: &Disk| self.disks.get(&d.name).copied().unwrap_or_default();
         let mut each = |name, kind, help, value: &dyn Fn(&Disk) -> f64| {
-            if !disks.is_empty() {
-                out.metric(name, kind, help);
-            }
+            let mut described = false;
             for d in disks {
-                out.sample(name, &[("disk", &d.name)], value(d));
+                let v = value(d);
+                if v.is_nan() {
+                    continue;
+                }
+                if !std::mem::replace(&mut described, true) {
+                    out.metric(name, kind, help);
+                }
+                out.sample(name, &[("disk", &d.name)], v);
             }
         };
         each(
@@ -82,6 +90,70 @@ impl Totals {
         each("disk_writes_total", "counter", "Writes completed since 5cMonitor started.", &|d| {
             total(d).writes.round()
         });
+        each(
+            "disk_latency_seconds",
+            "gauge",
+            "Average time for one read or write over the last 10 seconds.",
+            &|d| d.latency.unwrap_or(f64::NAN),
+        );
+
+        let bit = |on: bool| if on { 1.0 } else { 0.0 };
+        let cores = r.cores.iter().flatten().map(|(core, load)| (vec![("core", core.clone())], load / 100.0));
+        out.gauges("cpu_core_utilization_ratio", "Load of each CPU core, from 0 to 1.", cores);
+        let help = "Speed the CPU is allowed, from 0 to 1. Below 1 it is held back by heat or power limits.";
+        out.gauge("cpu_performance_limit_ratio", help, r.cpu_limit.map(|v| v / 100.0));
+        out.gauge("memory_committed_bytes", "Memory promised to apps.", r.commit.map(|c| c.used as f64));
+        let help = "Most memory that can be promised to apps.";
+        out.gauge("memory_commit_limit_bytes", help, r.commit.map(|c| c.total as f64));
+        out.gauge("uptime_seconds", "Time since Windows last restarted.", r.uptime_seconds);
+        let help = "Unexpected shutdowns in the last 7 days.";
+        out.gauge("unexpected_shutdowns", help, r.crashes.map(f64::from));
+
+        let drives = || r.drives.iter().flatten().map(|d| (vec![("drive", d.letter.clone())], d.space));
+        let used = drives().map(|(labels, space)| (labels, space.used as f64));
+        out.gauges("drive_used_bytes", "Space in use on each fixed drive.", used);
+        let total = drives().map(|(labels, space)| (labels, space.total as f64));
+        out.gauges("drive_total_bytes", "Size of each fixed drive.", total);
+        let health = r.health.iter().flatten().map(|h| {
+            // The same label as the other disk metrics, if they are there to match.
+            let same = disks.iter().find(|d| d.name.split(' ').next() == Some(&h.id));
+            let disk = same.map_or(h.id.clone(), |d| d.name.clone());
+            (vec![("disk", disk), ("model", h.model.clone())], bit(h.healthy))
+        });
+        out.gauges("disk_healthy", "1 if Windows considers the disk healthy, or 0.", health);
+
+        if let Some(p) = r.ping {
+            let to = |target: &str, v: f64| (vec![("target", target.to_string())], v);
+            let replies = [("internet", p.internet), ("router", p.router)];
+            let times = replies.iter().filter_map(|(target, reply)| Some(to(target, (*reply)?)));
+            out.gauges("ping_seconds", "Time to answer the last ping.", times);
+            let up = replies.iter().map(|(target, reply)| to(target, bit(reply.is_some())));
+            out.gauges("ping_success", "1 if the last ping was answered, or 0.", up);
+            let help = "Share of pings to the internet lost over the last 5 minutes, from 0 to 1.";
+            out.gauge("ping_loss_ratio", help, Some(p.loss / 100.0));
+        }
+        if r.net_errors.is_some() {
+            let help = "Errors and dropped packets on physical adapters since 5cMonitor started.";
+            out.metric("network_errors_total", "counter", help);
+            out.sample("network_errors_total", &[], self.network_errors as f64);
+        }
+
+        let services = r
+            .services
+            .iter()
+            .flatten()
+            .map(|(name, state)| (vec![("service", name.clone())], bit(*state == ServiceState::Running)));
+        out.gauges("service_running", "1 if the watched service is running, or 0.", services);
+        out.gauge("web_up", "1 if the watched web address works, or 0.", r.web.map(|w| bit(w.is_some())));
+        out.gauge("web_response_seconds", "Time for the watched web address to answer.", r.web.flatten());
+        let newest = r.backup.map(|b| match b {
+            Backup::Newest(at) => {
+                at.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs() as f64
+            }
+            Backup::NotFound => 0.0,
+        });
+        let help = "When the newest backup file changed, as a Unix time, or 0 if there is none.";
+        out.gauge("backup_newest_timestamp_seconds", help, newest);
         out.0
     }
 }
@@ -115,15 +187,31 @@ impl Page {
             self.sample(name, &[], v);
         }
     }
+
+    fn gauges(
+        &mut self,
+        name: &str,
+        help: &str,
+        samples: impl Iterator<Item = (Vec<(&'static str, String)>, f64)>,
+    ) {
+        for (i, (labels, value)) in samples.enumerate() {
+            if i == 0 {
+                self.metric(name, "gauge", help);
+            }
+            let labels: Vec<_> = labels.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            self.sample(name, &labels, value);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::metrics::{Throughput, Used};
+    use crate::metrics::{Drive, Fault, Health, NetErrors, Ping, Throughput, Used};
+    use std::time::Duration;
 
     fn disk(name: &str, load: f64, reads: f64, writes: f64) -> Disk {
-        Disk { name: name.into(), load, reads, writes }
+        Disk { name: name.into(), load, reads, writes, latency: None }
     }
 
     #[test]
@@ -180,6 +268,7 @@ mod tests {
             temperature: Some(38.0),
             net: Some(Throughput { down: 0.0, up: 0.0 }),
             disks: Some(vec![disk("a\"b\\c", 0.0, 0.0, 0.0)]),
+            ..everything()
         };
         let page = Totals::default().render(&r);
         assert!(page.contains(r#"{disk="a\"b\\c"}"#));
@@ -187,6 +276,62 @@ mod tests {
         for line in page.lines().filter(|l| !l.starts_with('#')) {
             let name = line.split(['{', ' ']).next().unwrap();
             assert_eq!(page.matches(&format!("# TYPE {name} ")).count(), 1, "{name}");
+        }
+    }
+
+    fn everything() -> Readings {
+        let slow = Disk { latency: Some(0.0125), ..disk("0 D:", 0.0, 0.0, 0.0) };
+        Readings {
+            disks: Some(vec![slow, disk("1 C:", 0.0, 0.0, 0.0)]),
+            cores: Some(vec![("0,0".into(), 50.0), ("0,1".into(), 100.0)]),
+            cpu_limit: Some(85.0),
+            commit: Some(Used { used: 3, total: 4 }),
+            net_errors: Some(NetErrors { last_hour: 9, new: 2 }),
+            uptime_seconds: Some(60.0),
+            drives: Some(vec![Drive { letter: "C:".into(), space: Used { used: 5, total: 10 } }]),
+            health: Some(vec![Health { id: "1".into(), model: "WDS".into(), healthy: false }]),
+            ping: Some(Ping {
+                internet: None,
+                router: Some(0.001),
+                fault: Some(Fault::Internet),
+                loss: 25.0,
+            }),
+            crashes: Some(8),
+            top_cpu: Some(("private-app".into(), 50.0)),
+            top_ram: Some(("private-app".into(), 50.0)),
+            services: Some(vec![("Spooler".into(), ServiceState::Stopped)]),
+            web: Some(None),
+            backup: Some(Backup::Newest(SystemTime::UNIX_EPOCH + Duration::from_secs(1000))),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_newer_metrics_use_base_units_and_labels() {
+        let (r, mut t) = (everything(), Totals::default());
+        t.add(&r, 1.0);
+        t.add(&r, 1.0);
+        let page = t.render(&r);
+        for line in [
+            r#"cpu_core_utilization_ratio{core="0,1"} 1"#,
+            "cpu_performance_limit_ratio 0.85",
+            "memory_committed_bytes 3",
+            "network_errors_total 4",
+            r#"drive_used_bytes{drive="C:"} 5"#,
+            r#"disk_latency_seconds{disk="0 D:"} 0.0125"#,
+            r#"disk_healthy{disk="1 C:",model="WDS"} 0"#,
+            r#"ping_success{target="internet"} 0"#,
+            r#"ping_seconds{target="router"} 0.001"#,
+            "ping_loss_ratio 0.25",
+            "unexpected_shutdowns 8",
+            r#"service_running{service="Spooler"} 0"#,
+            "web_up 0",
+            "backup_newest_timestamp_seconds 1000",
+        ] {
+            assert!(page.contains(&format!("\nfivecmonitor_{line}\n")), "{line} missing from\n{page}");
+        }
+        for absent in ["private-app", r#"latency_seconds{disk="1 C:"}"#, "web_response", "NaN"] {
+            assert!(!page.contains(absent), "{absent} in\n{page}");
         }
     }
 }

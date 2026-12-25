@@ -1,7 +1,7 @@
 //! Draws the Card. Direct2D runs in software here: the Card is tiny, and it keeps the GPU
 //! figures free of our own work.
 
-use crate::metrics::{ROWS, Row};
+use crate::metrics::{Metric, Row};
 use windows::{
     Win32::{
         Foundation::{COLORREF, HWND, POINT, RECT, SIZE},
@@ -19,20 +19,28 @@ use windows_numerics::Vector2;
 
 const WIDTH: f32 = 180.0;
 const PADDING: f32 = 12.0;
-const ROW: f32 = 32.0;
 const TEXT_HEIGHT: f32 = 15.0;
 const GRAPH_TOP: f32 = 17.0;
 const GRAPH_HEIGHT: f32 = 9.0;
-/// Unscaled width and height.
-pub const SIZE_DIP: (f32, f32) =
-    (WIDTH, PADDING * 2.0 + ROW * ROWS as f32 - (ROW - GRAPH_TOP - GRAPH_HEIGHT));
+/// Between one row and the next.
+const GAP: f32 = 6.0;
 
 const BACKGROUND: (u8, u8, u8) = (20, 21, 24);
 const INK: (u8, u8, u8) = (236, 237, 240);
 const AMBER: (u8, u8, u8) = (245, 185, 66);
 
-pub fn pixel_size(scale: f32) -> (i32, i32) {
-    ((SIZE_DIP.0 * scale).ceil() as i32, (SIZE_DIP.1 * scale).ceil() as i32)
+fn row_height(has_graph: bool) -> f32 {
+    if has_graph { GRAPH_TOP + GRAPH_HEIGHT } else { TEXT_HEIGHT }
+}
+
+/// The unscaled width and height of a Card with these Metrics.
+pub fn size(shown: &[Metric]) -> (f32, f32) {
+    let rows: f32 = shown.iter().map(|m| row_height(m.has_graph()) + GAP).sum();
+    (WIDTH, PADDING * 2.0 + rows - GAP)
+}
+
+pub fn pixel_size(size: (f32, f32), scale: f32) -> (i32, i32) {
+    ((size.0 * scale).ceil() as i32, (size.1 * scale).ceil() as i32)
 }
 
 pub struct Look {
@@ -52,6 +60,7 @@ pub struct Renderer {
 
 /// A bitmap of the Card at one scale, and Direct2D's handle on it.
 struct Canvas {
+    size: (f32, f32),
     scale: f32,
     dc: HDC,
     bitmap: HBITMAP,
@@ -98,10 +107,17 @@ impl Renderer {
         }
     }
 
-    pub fn draw(&mut self, window: HWND, scale: f32, rows: &[Row], look: &Look) -> Result<()> {
-        if self.canvas.as_ref().is_none_or(|c| c.scale != scale) {
+    pub fn draw(
+        &mut self,
+        window: HWND,
+        size: (f32, f32),
+        scale: f32,
+        rows: &[Row],
+        look: &Look,
+    ) -> Result<()> {
+        if self.canvas.as_ref().is_none_or(|c| c.scale != scale || c.size != size) {
             self.canvas = None;
-            self.canvas = Some(self.new_canvas(scale)?);
+            self.canvas = Some(self.new_canvas(size, scale)?);
         }
         let canvas = self.canvas.as_ref().unwrap();
         let result = self.paint(canvas, rows, look).and_then(|_| present(window, canvas));
@@ -111,8 +127,8 @@ impl Renderer {
         result
     }
 
-    fn new_canvas(&self, scale: f32) -> Result<Canvas> {
-        let (width, height) = pixel_size(scale);
+    fn new_canvas(&self, size: (f32, f32), scale: f32) -> Result<Canvas> {
+        let (width, height) = pixel_size(size, scale);
         let info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -142,12 +158,12 @@ impl Renderer {
             let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut std::ptr::null_mut(), None, 0)?;
             let dc = CreateCompatibleDC(None);
             let previous = SelectObject(dc, bitmap.into());
-            Ok(Canvas { scale, dc, bitmap, previous, target })
+            Ok(Canvas { size, scale, dc, bitmap, previous, target })
         }
     }
 
     fn paint(&self, canvas: &Canvas, rows: &[Row], look: &Look) -> Result<()> {
-        let (width, height) = pixel_size(canvas.scale);
+        let (width, height) = pixel_size(canvas.size, canvas.scale);
         let target = &canvas.target;
         let brush = |(r, g, b): (u8, u8, u8), alpha: f32| unsafe {
             let part = |v: u8| v as f32 / 255.0;
@@ -159,7 +175,7 @@ impl Renderer {
             target.Clear(None);
 
             let card = D2D1_ROUNDED_RECT {
-                rect: rect(0.5, 0.5, SIZE_DIP.0 - 0.5, SIZE_DIP.1 - 0.5),
+                rect: rect(0.5, 0.5, canvas.size.0 - 0.5, canvas.size.1 - 0.5),
                 radiusX: 8.0,
                 radiusY: 8.0,
             };
@@ -177,14 +193,16 @@ impl Renderer {
             let fill = brush(INK, look.opacity * 0.12)?;
             let amber = brush(AMBER, 1.0)?;
 
-            for (i, row) in rows.iter().enumerate() {
-                let top = PADDING + ROW * i as f32;
+            let mut next = PADDING;
+            for row in rows {
+                let top = next;
+                next += row_height(row.graph.is_some()) + GAP;
                 let text = rect(PADDING, top, WIDTH - PADDING, top + TEXT_HEIGHT);
                 self.text(target, row.label, &self.label, &text, &quiet);
                 self.value(target, row, &text, if row.high { &amber } else { &ink }, &quiet)?;
 
                 let bottom = top + GRAPH_TOP + GRAPH_HEIGHT;
-                for segment in &row.graph {
+                for segment in row.graph.iter().flatten() {
                     let points: Vec<Vector2> = segment
                         .iter()
                         .map(|(x, y)| Vector2 {
@@ -291,7 +309,7 @@ fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
 }
 
 fn present(window: HWND, canvas: &Canvas) -> Result<()> {
-    let (width, height) = pixel_size(canvas.scale);
+    let (width, height) = pixel_size(canvas.size, canvas.scale);
     unsafe {
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
@@ -316,7 +334,7 @@ fn present(window: HWND, canvas: &Canvas) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::metrics::{Board, Disk, Readings, Thresholds, Throughput, Used};
+    use crate::metrics::{Board, Disk, Drive, Ping, Readings, Used, tests::LIMITS};
 
     /// Run with: cargo test screenshot -- --ignored
     /// Draws the README picture, Resting then Focused, to screenshot.bmp using made-up Readings.
@@ -325,7 +343,7 @@ mod tests {
     fn screenshot() {
         const SCALE: f32 = 2.0;
         const MARGIN: usize = 40;
-        let mut board = Board::default();
+        let mut board = Board::new(&Metric::DEFAULT);
         for i in 0..60 {
             let t = i as f64;
             let wave =
@@ -342,14 +360,25 @@ mod tests {
                     load: 30.0 * wave(0.4, 0.5),
                     reads: 420.0 * wave(0.5, 0.2),
                     writes: 130.0 * wave(0.3, 1.0),
+                    latency: Some(0.0002 + 0.0016 * wave(0.33, 2.0)),
                 }]),
-                net: Some(Throughput { down: 9e6 * wave(0.33, 2.0), up: 6e5 * wave(0.2, 0.0) }),
+                drives: Some(vec![Drive {
+                    letter: "C:".into(),
+                    space: Used { used: gb(290.0 + t / 9.0), total: gb(465.0) },
+                }]),
+                ping: Some(Ping {
+                    internet: Some(0.013 + 0.012 * wave(0.7, 0.4)),
+                    router: None,
+                    fault: None,
+                    loss: 0.0,
+                }),
+                ..Default::default()
             });
         }
-        let rows = board.rows(Thresholds { load: 90.0, memory: 90.0, temperature: 80.0 });
+        let rows = board.rows(&LIMITS);
         let renderer = Renderer::new().unwrap();
-        let canvas = renderer.new_canvas(SCALE).unwrap();
-        let (w, h) = pixel_size(SCALE);
+        let canvas = renderer.new_canvas(size(&Metric::DEFAULT), SCALE).unwrap();
+        let (w, h) = pixel_size(size(&Metric::DEFAULT), SCALE);
         let (w, h) = (w as usize, h as usize);
         let (width, height) = (w * 2 + MARGIN * 3, h + MARGIN * 2);
         let mut image: Vec<[f32; 3]> = (0..width * height)
