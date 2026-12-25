@@ -300,6 +300,16 @@ impl Board {
         Self { latest: Readings::default(), shown: shown.iter().map(|m| (*m, History::default())).collect() }
     }
 
+    /// Changes the lines. The ones that stay keep their Histories.
+    pub fn show(&mut self, shown: &[Metric]) {
+        let mut before = std::mem::take(&mut self.shown);
+        let mut history = |m: &Metric| {
+            let at = before.iter().position(|(b, _)| b == m);
+            at.map_or_else(History::default, |i| before.swap_remove(i).1)
+        };
+        self.shown = shown.iter().map(|m| (*m, history(m))).collect();
+    }
+
     pub fn record(&mut self, r: Readings) {
         for (metric, history) in &mut self.shown {
             history.push(graphed(*metric, &r));
@@ -580,6 +590,17 @@ pub mod tests {
             |shown: &[Metric]| Board::new(shown).rows(&LIMITS).iter().map(|r| r.label).collect::<Vec<_>>();
         assert_eq!(labels(&Metric::DEFAULT), ["CPU", "RAM", "GPU", "TEMP", "SPACE", "LATENCY", "PING"]);
         assert_eq!(labels(&[Metric::Net, Metric::Cpu]), ["NET", "CPU"]);
+    }
+
+    #[test]
+    fn changing_the_lines_keeps_the_histories_that_stay() {
+        let mut b = Board::new(&[Metric::Cpu, Metric::Gpu]);
+        b.record(Readings { cpu: Some(10.0), gpu: Some(20.0), ..Default::default() });
+        b.show(&[Metric::Temp, Metric::Gpu]);
+        b.show(&[Metric::Gpu, Metric::Cpu]);
+        let points: Vec<_> =
+            b.rows(&LIMITS).iter().map(|r| (r.label, r.graph.as_ref().unwrap().len())).collect();
+        assert_eq!(points, [("GPU", 1), ("CPU", 0)]);
     }
 
     #[test]

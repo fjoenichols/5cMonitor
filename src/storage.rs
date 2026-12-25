@@ -9,6 +9,7 @@ use std::{
     fs,
     io::{self, ErrorKind},
     path::PathBuf,
+    time::SystemTime,
 };
 use windows::{
     Win32::System::Registry::*,
@@ -49,6 +50,51 @@ pub fn load_settings() -> Loaded {
         Err(e) => (Settings::default(), false, Some(e.to_string())),
     };
     Loaded { settings, first_run, problem }
+}
+
+/// Which version of the settings file is there. `None` if there is none.
+type Version = Option<(SystemTime, u64)>;
+
+/// Notices when the user saves the settings file.
+pub struct SettingsWatch {
+    known: Version,
+    /// Seen last time, and possibly still being written.
+    fresh: Version,
+}
+
+impl SettingsWatch {
+    /// Start before loading the settings, so that no change falls in between.
+    pub fn start() -> Self {
+        Self { known: Self::version(), fresh: None }
+    }
+
+    fn version() -> Version {
+        let file = fs::metadata(settings_path()).ok()?;
+        Some((file.modified().ok()?, file.len()))
+    }
+
+    /// The settings to change to, or what is wrong with them. `None` if nothing changed.
+    pub fn check(&mut self) -> Option<Result<Settings, String>> {
+        self.settled(Self::version()).then(|| {
+            let text = fs::read_to_string(settings_path()).map_err(|e| e.to_string())?;
+            Settings::parse(&text)
+        })
+    }
+
+    /// True once for each new version, when it has stayed the same between two looks. A missing
+    /// file changes nothing, because some editors replace the file when saving.
+    fn settled(&mut self, now: Version) -> bool {
+        if now.is_none() || now == self.known {
+            self.fresh = None;
+            return false;
+        }
+        if self.fresh != now {
+            self.fresh = now;
+            return false;
+        }
+        self.known = now;
+        true
+    }
 }
 
 /// All or nothing, so that a power cut can't leave half a file.
@@ -132,5 +178,31 @@ pub fn set_starts_with_windows(on: bool) -> bool {
             (command.len() as u32 + 1) * 2,
         )
         .is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_save_counts_once_and_only_when_it_is_finished() {
+        let at = |s, size| Some((SystemTime::UNIX_EPOCH + Duration::from_secs(s), size));
+        let mut w = SettingsWatch { known: at(1, 10), fresh: None };
+        let looks = [
+            (at(1, 10), false),
+            (at(2, 5), false),
+            (at(2, 20), false), // Still growing.
+            (at(2, 20), true),
+            (at(2, 20), false),
+            (None, false), // Being replaced.
+            (at(2, 20), false),
+            (at(3, 20), false),
+            (at(3, 20), true),
+        ];
+        for (i, (version, expected)) in looks.into_iter().enumerate() {
+            assert_eq!(w.settled(version), expected, "look {i}");
+        }
     }
 }

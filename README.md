@@ -35,7 +35,8 @@ your download against the `.sha256` file on the release page, or build it yourse
 - **Right-click the tray icon** to move or hide the card, edit settings, stop it starting with Windows, or quit.
 - A number turns **amber** when it needs a look, such as a drive over 90% full.
 - **To choose what's on the card,** pick **Edit settings** from the tray menu. Remove the `#` in front of a line in
-  the `show` list to add it, and move lines to reorder them. Restart 5cMonitor afterwards.
+  the `show` list to add it, and move lines to reorder them. Changes apply when you save.
+  If there's a mistake in the file, 5cMonitor tells you and keeps your last working settings.
 
 The hotkey, opacity and amber levels are in the same file. A few lines worth explaining:
 
@@ -77,8 +78,8 @@ The busiest apps (`top_cpu` and `top_ram`) are never exported, because app names
 
 #### Letting another computer read it
 
-By default only this PC can. To change that, set `endpoint_address = "0.0.0.0:15055"` in the settings file,
-restart 5cMonitor, and allow it through Windows Firewall. **It then won't start without a password or mTLS**,
+By default only this PC can. To change that, set `endpoint_address = "0.0.0.0:15055"` in the settings file
+and allow it through Windows Firewall. **It then won't start without a password or mTLS**,
 and it tells you what's missing.
 
 **With a password:** right-click the tray icon and pick **Set endpoint password...**. Only a salted hash is
@@ -112,8 +113,8 @@ scrape_configs:
       - targets: ["my-pc:15055"]
 ```
 
-With both a password and mTLS, clients need both. Certificates are read when the endpoint starts, so restart
-5cMonitor after renewing them.
+With both a password and mTLS, clients need both. Certificates are read when the endpoint starts, so untick
+and tick **Prometheus endpoint** after renewing them.
 
 **To uninstall:** untick **Start with Windows**, choose **Quit**, then delete the app and
 `%APPDATA%\5cMonitor`.

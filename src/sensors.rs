@@ -81,6 +81,23 @@ impl Sensors {
         }
     }
 
+    /// Uses new settings from the next `want` on, and restarts only the checks they affect.
+    pub fn configure(&mut self, new: &Settings) {
+        let old = std::mem::replace(&mut self.settings, new.clone());
+        if (&old.ping_target, old.ping_interval) != (&new.ping_target, new.ping_interval) {
+            self.ping = None;
+        }
+        if old.watch_services != new.watch_services {
+            self.services = None;
+        }
+        if old.watch_url != new.watch_url {
+            self.web = None;
+        }
+        if old.backup_folder != new.backup_folder {
+            self.backup = None;
+        }
+    }
+
     /// Starts and stops sensors as needed. The ones that stay wanted aren't disturbed.
     pub fn want(&mut self, wanted: Vec<Metric>) {
         self.wanted = wanted;

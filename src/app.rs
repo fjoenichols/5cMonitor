@@ -12,7 +12,7 @@ use crate::{
     security,
     sensors::Sensors,
     settings::{Hotkey, Settings},
-    storage,
+    storage::{self, SettingsWatch},
     tray::{self, Command, TRAY_MESSAGE, Tray},
 };
 use std::{
@@ -48,8 +48,9 @@ thread_local! {
 struct App {
     window: HWND,
     settings: Settings,
-    /// The settings file has a mistake, so these are the defaults and not what the user asked for.
+    /// The settings file has a mistake, so these are the last working ones, or else the defaults.
     settings_broken: bool,
+    settings_watch: SettingsWatch,
     /// The Metrics on the Card.
     shown: Vec<Metric>,
     /// The Card's unscaled width and height.
@@ -187,6 +188,7 @@ const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
 impl App {
     fn new(window: HWND) -> Result<Self> {
+        let settings_watch = SettingsWatch::start();
         let loaded = storage::load_settings();
         let mut tray = Tray::new(window);
         let settings_broken = loaded.problem.is_some();
@@ -208,6 +210,7 @@ impl App {
         let mut app = Self {
             window,
             settings_broken,
+            settings_watch,
             size: render::size(&shown),
             sensors: Sensors::new(&settings),
             board: Board::new(&shown),
@@ -245,7 +248,45 @@ impl App {
         self.sensors.want(wanted);
     }
 
+    /// Changes only what the new settings affect.
+    fn apply_settings(&mut self, new: Settings) {
+        let old = std::mem::replace(&mut self.settings, new);
+        let was_broken = std::mem::replace(&mut self.settings_broken, false);
+        if old.hotkey != self.settings.hotkey {
+            let _ = unsafe { UnregisterHotKey(Some(self.window), HOTKEY) };
+            if !register(self.window, &self.settings.hotkey) {
+                let hotkey = &self.settings.hotkey;
+                self.tray.warn(format!("Another app is using {hotkey}. Use this icon instead."));
+            }
+        }
+        if old.show != self.settings.show {
+            let (shown, problem) = self.settings.shown();
+            if let Some(problem) = problem {
+                self.tray.warn(problem);
+            }
+            self.board.show(&shown);
+            self.size = render::size(&shown);
+            self.shown = shown;
+        }
+        // The endpoint must never keep running with less protection than the file now asks for.
+        if (was_broken || !old.same_endpoint(&self.settings)) && storage::endpoint_wanted() {
+            self.endpoint = None;
+            self.start_endpoint();
+        }
+        self.sensors.configure(&self.settings);
+        self.choose_sensors();
+        self.start_fade();
+    }
+
     fn tick(&mut self) {
+        match self.settings_watch.check() {
+            Some(Ok(new)) => self.apply_settings(new),
+            Some(Err(problem)) => {
+                self.settings_broken = true;
+                self.tray.warn(format!("Still using your last working settings. {problem}"));
+            }
+            None => {}
+        }
         let readings = self.sensors.read();
         let now = Instant::now();
         self.totals.add(&readings, now.duration_since(self.last_tick).as_secs_f64());
@@ -416,7 +457,7 @@ impl App {
     fn start_endpoint(&mut self) -> bool {
         let address = self.settings.endpoint_address;
         let started = if self.settings_broken {
-            Err("Fix the settings file and restart 5cMonitor first.".into())
+            Err("Fix the mistake in the settings file first.".into())
         } else {
             security::check(&self.settings).and_then(|(security, warning)| {
                 let page = self.totals.render(self.board.latest());

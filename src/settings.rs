@@ -42,7 +42,7 @@ show = [
 }
 
 pub const DEFAULT_FILE: &str = concat!(
-    r#"# 5cMonitor settings. Restart 5cMonitor after changing them.
+    r#"# 5cMonitor settings. Changes apply as soon as you save this file.
 
 # Brings the card in front of your windows, and sends it back.
 hotkey = "Ctrl+Alt+M"
@@ -156,7 +156,9 @@ impl Settings {
     pub fn parse(text: &str) -> Result<Self, String> {
         // Notepad may save with a byte-order mark.
         let text = text.trim_start_matches('\u{feff}');
-        let s: Self = toml::from_str(text).map_err(|e| e.message().to_string())?;
+        // Without the list of every valid setting, which wouldn't fit in a notification.
+        let explain = |e: toml::de::Error| e.message().split(", expected one of").next().map(String::from);
+        let s: Self = toml::from_str(text).map_err(|e| explain(e).unwrap_or_default())?;
         for (name, v) in [("resting_opacity", s.resting_opacity), ("focused_opacity", s.focused_opacity)] {
             if !(0.1..=1.0).contains(&v) {
                 return Err(format!("{name} must be from 0.1 to 1.0"));
@@ -187,6 +189,16 @@ impl Settings {
             problem = Some(problem.unwrap_or("The show list is empty.".into()) + " Showing the usual ones.");
         }
         (shown, problem)
+    }
+
+    /// Whether the endpoint has to restart to go from these settings to the others.
+    pub fn same_endpoint(&self, other: &Self) -> bool {
+        let parts = |s: &Self| {
+            let password = (s.endpoint_user.clone(), s.endpoint_password_hash.clone());
+            let tls = (s.endpoint_tls_cert.clone(), s.endpoint_tls_key.clone(), s.endpoint_client_ca.clone());
+            (s.endpoint_address, password, tls)
+        };
+        parts(self) == parts(other)
     }
 
     pub fn thresholds(&self) -> Thresholds {
@@ -387,6 +399,11 @@ mod tests {
         ] {
             assert!(Settings::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_mistyped_setting_is_named_briefly() {
+        assert_eq!(Settings::parse("amber_lod = 75").unwrap_err(), "unknown field `amber_lod`");
     }
 
     #[test]
