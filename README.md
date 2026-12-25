@@ -11,7 +11,7 @@ A small, faint card for Windows 11 that shows how hard your PC is working, witho
 - **There when needed:** press **Ctrl+Alt+M** to bring it in front, and again to send it back
 - **Light:** measured at under 0.1% CPU and about 29 MB of memory on a Ryzen 5 3600X
 - **Private:** none of your readings leave this PC, and it needs no admin rights. It pings `1.1.1.1` to test your
-  connection, which you can change or turn off
+  connection every 5 seconds, which you can change or turn off
 - **Prometheus endpoint**, off unless you switch it on, with optional password, HTTPS and mTLS
 
 > **GPU, VRAM and temperature need an NVIDIA card for now.** On other PCs those rows show `–`.
@@ -44,6 +44,7 @@ The hotkey, opacity and amber levels are in the same file. A few lines worth exp
 | `space` | Your fullest fixed drive |
 | `latency` | Your slowest disk's average response over the last 10 seconds |
 | `ping` | Time to reach `ping_target`. If it fails, it says whether your router or the internet is out of reach |
+| `loss` | Pings lost over the last 5 minutes. With a long `ping_interval`, one lost ping counts for more |
 | `disk` | Your busiest disk's active time, not how full it is |
 | `throttle` | "OK", or the speed your CPU is held to by heat or power limits |
 | `commit` | Memory promised to apps. Apps start failing when it runs out, even with RAM free |

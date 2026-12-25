@@ -66,6 +66,7 @@ amber_commit = 90        # in % of the limit
 
 # What some of the lines watch.
 ping_target = "1.1.1.1"  # what "ping" and "loss" test
+ping_interval = 5        # in seconds, from 1 to 300
 # watch_services = ["Spooler"]
 # watch_url = "http://localhost:8080"
 # backup_folder = 'D:\Backups'
@@ -107,6 +108,8 @@ pub struct Settings {
     pub amber_commit: f64,
     pub amber_backup: f64,
     pub ping_target: String,
+    /// Seconds.
+    pub ping_interval: u64,
     pub watch_services: Vec<String>,
     pub watch_url: Option<String>,
     pub backup_folder: Option<PathBuf>,
@@ -135,6 +138,7 @@ impl Default for Settings {
             amber_commit: 90.0,
             amber_backup: 36.0,
             ping_target: "1.1.1.1".into(),
+            ping_interval: 5,
             watch_services: vec![],
             watch_url: None,
             backup_folder: None,
@@ -157,6 +161,9 @@ impl Settings {
             if !(0.1..=1.0).contains(&v) {
                 return Err(format!("{name} must be from 0.1 to 1.0"));
             }
+        }
+        if !(1..=300).contains(&s.ping_interval) {
+            return Err("ping_interval must be from 1 to 300 seconds".into());
         }
         Hotkey::parse(&s.hotkey)?;
         Ok(s)
@@ -371,6 +378,9 @@ mod tests {
             "amber_lod = 75",
             "resting_opacity = 35",
             "resting_opacity = nan",
+            "ping_interval = 0",
+            "ping_interval = 301",
+            "ping_interval = -5",
             "hotkey = \"M\"",
             "hotkey =",
             "endpoint_address = \"localhost\"",

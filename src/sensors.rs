@@ -112,7 +112,7 @@ impl Sensors {
         });
         keep(&mut self.ping, any(&[Metric::Ping, Metric::Loss]), || {
             let target = self.settings.ping_target.clone();
-            Some(Background::every(seconds(5), move || checks::ping(target)))
+            Some(Background::every(seconds(self.settings.ping_interval), move || checks::ping(target)))
         });
         keep(&mut self.health, any(&[Metric::Smart]), || {
             Some(Background::every(seconds(600), checks::health))
