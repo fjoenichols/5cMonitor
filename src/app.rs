@@ -2,16 +2,23 @@
 
 use crate::{
     desktop,
+    endpoint::Endpoint,
+    exporter::Totals,
     layer::Layer,
-    metrics::Board,
+    metrics::{Board, Metric},
+    password::{self, Answer},
     placement::{self, Monitor, Position, Rect},
     render::{self, Look, Renderer},
+    security,
     sensors::Sensors,
     settings::{Hotkey, Settings},
-    storage,
+    storage::{self, SettingsWatch},
     tray::{self, Command, TRAY_MESSAGE, Tray},
 };
-use std::cell::{Cell, RefCell};
+use std::{
+    cell::{Cell, RefCell},
+    time::Instant,
+};
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
@@ -41,8 +48,19 @@ thread_local! {
 struct App {
     window: HWND,
     settings: Settings,
+    /// The settings file has a mistake, so these are the last working ones, or else the defaults.
+    settings_broken: bool,
+    settings_watch: SettingsWatch,
+    /// The Metrics on the Card.
+    shown: Vec<Metric>,
+    /// The Card's unscaled width and height.
+    size: (f32, f32),
     sensors: Sensors,
     board: Board,
+    last_tick: Instant,
+    totals: Totals,
+    /// Running while the user has it switched on.
+    endpoint: Option<Endpoint>,
     renderer: Renderer,
     tray: Tray,
     layer: Layer,
@@ -124,10 +142,15 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: L
                 with_app(|a| a.command(Command::ToggleFront));
             }
             WM_CONTEXTMENU => {
-                if let Some((layer, moving)) = with_app(|a| (a.layer, a.moving))
-                    && let Some(c) = tray::choose(layer, moving, storage::starts_with_windows())
+                if let Some((layer, moving, endpoint)) =
+                    with_app(|a| (a.layer, a.moving, a.endpoint.is_some()))
+                    && let Some(c) = tray::choose(layer, moving, storage::starts_with_windows(), endpoint)
                 {
-                    with_app(|a| a.command(c));
+                    if c == Command::EndpointPassword {
+                        ask_password();
+                    } else {
+                        with_app(|a| a.command(c));
+                    }
                 }
             }
             _ => {}
@@ -151,12 +174,24 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: L
     LRESULT(0)
 }
 
+fn ask_password() {
+    let current =
+        with_app(|a| (a.settings.endpoint_user.clone(), a.settings.endpoint_password_hash.is_some()));
+    if let Some((user, has_password)) = current
+        && let Some(answer) = password::ask(user.unwrap_or(security::DEFAULT_USER.into()), has_password)
+    {
+        with_app(|a| a.set_password(answer));
+    }
+}
+
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
 impl App {
     fn new(window: HWND) -> Result<Self> {
+        let settings_watch = SettingsWatch::start();
         let loaded = storage::load_settings();
         let mut tray = Tray::new(window);
+        let settings_broken = loaded.problem.is_some();
         if let Some(problem) = loaded.problem {
             tray.warn(format!("Using default settings. {problem}"));
         }
@@ -168,10 +203,21 @@ impl App {
         if !register(window, &settings.hotkey) {
             tray.warn(format!("Another app is using {}. Use this icon instead.", settings.hotkey));
         }
-        Ok(Self {
+        let (shown, problem) = settings.shown();
+        if let Some(problem) = problem {
+            tray.warn(problem);
+        }
+        let mut app = Self {
             window,
-            sensors: Sensors::new(),
-            board: Board::default(),
+            settings_broken,
+            settings_watch,
+            size: render::size(&shown),
+            sensors: Sensors::new(&settings),
+            board: Board::new(&shown),
+            shown,
+            last_tick: Instant::now(),
+            totals: Totals::default(),
+            endpoint: None,
             renderer: Renderer::new()?,
             tray,
             layer: Layer::default(),
@@ -185,11 +231,70 @@ impl App {
             settings,
             focused: false,
             moving: false,
-        })
+        };
+        if storage::endpoint_wanted() {
+            app.start_endpoint();
+        }
+        app.choose_sensors();
+        Ok(app)
+    }
+
+    /// Only what the Card shows, unless Prometheus wants everything it may have.
+    fn choose_sensors(&mut self) {
+        let mut wanted = self.shown.clone();
+        if self.endpoint.is_some() {
+            wanted.extend(Metric::all().filter(|m| !matches!(m, Metric::TopCpu | Metric::TopRam)));
+        }
+        self.sensors.want(wanted);
+    }
+
+    /// Changes only what the new settings affect.
+    fn apply_settings(&mut self, new: Settings) {
+        let old = std::mem::replace(&mut self.settings, new);
+        let was_broken = std::mem::replace(&mut self.settings_broken, false);
+        if old.hotkey != self.settings.hotkey {
+            let _ = unsafe { UnregisterHotKey(Some(self.window), HOTKEY) };
+            if !register(self.window, &self.settings.hotkey) {
+                let hotkey = &self.settings.hotkey;
+                self.tray.warn(format!("Another app is using {hotkey}. Use this icon instead."));
+            }
+        }
+        if old.show != self.settings.show {
+            let (shown, problem) = self.settings.shown();
+            if let Some(problem) = problem {
+                self.tray.warn(problem);
+            }
+            self.board.show(&shown);
+            self.size = render::size(&shown);
+            self.shown = shown;
+        }
+        // The endpoint must never keep running with less protection than the file now asks for.
+        if (was_broken || !old.same_endpoint(&self.settings)) && storage::endpoint_wanted() {
+            self.endpoint = None;
+            self.start_endpoint();
+        }
+        self.sensors.configure(&self.settings);
+        self.choose_sensors();
+        self.start_fade();
     }
 
     fn tick(&mut self) {
-        self.board.record(self.sensors.read());
+        match self.settings_watch.check() {
+            Some(Ok(new)) => self.apply_settings(new),
+            Some(Err(problem)) => {
+                self.settings_broken = true;
+                self.tray.warn(format!("Still using your last working settings. {problem}"));
+            }
+            None => {}
+        }
+        let readings = self.sensors.read();
+        let now = Instant::now();
+        self.totals.add(&readings, now.duration_since(self.last_tick).as_secs_f64());
+        self.last_tick = now;
+        self.board.record(readings);
+        if let Some(endpoint) = &self.endpoint {
+            endpoint.publish(self.totals.render(self.board.latest()));
+        }
         self.tray.ensure_added();
         if MONITORS_CHANGED.take() {
             self.monitors = desktop::monitors();
@@ -203,10 +308,10 @@ impl App {
         if self.moving {
             return self.apply(Layer::InFront);
         }
-        let Some(placed) = placement::place(self.position.as_ref(), &self.monitors, render::SIZE_DIP) else {
+        let Some(placed) = placement::place(self.position.as_ref(), &self.monitors, self.size) else {
             return self.apply(Layer::Hidden);
         };
-        let (width, height) = render::pixel_size(placed.monitor.scale);
+        let (width, height) = render::pixel_size(self.size, placed.monitor.scale);
         let rect = Rect { left: placed.x, top: placed.y, right: placed.x + width, bottom: placed.y + height };
         self.scale = placed.monitor.scale;
         if rect != self.rect {
@@ -257,10 +362,10 @@ impl App {
 
     fn draw(&mut self) {
         if self.applied != Layer::Hidden {
-            let rows = self.board.rows(self.settings.thresholds());
+            let rows = self.board.rows(&self.settings.thresholds());
             let look = Look { opacity: self.opacity, moving: self.moving };
             // A failed frame is replaced a second later.
-            let _ = self.renderer.draw(self.window, self.scale, &rows, &look);
+            let _ = self.renderer.draw(self.window, self.size, self.scale, &rows, &look);
         }
     }
 
@@ -327,12 +432,69 @@ impl App {
                     self.tray.warn("Couldn't change whether 5cMonitor starts with Windows.".into());
                 }
             }
+            Command::Endpoint => {
+                let on = self.endpoint.take().is_none();
+                if on && !self.start_endpoint() {
+                    return;
+                }
+                self.choose_sensors();
+                if !storage::set_endpoint_wanted(on) {
+                    self.tray.warn("Couldn't remember the Prometheus setting for next time.".into());
+                }
+            }
+            // Asked for outside, because the window it opens runs its own message loop.
+            Command::EndpointPassword => {}
             Command::EditSettings => {
                 let _ = std::process::Command::new("notepad.exe").arg(storage::settings_path()).spawn();
             }
             Command::Quit => {
                 let _ = unsafe { DestroyWindow(self.window) };
             }
+        }
+    }
+
+    /// Says why if it can't. It never starts with less protection than the user asked for.
+    fn start_endpoint(&mut self) -> bool {
+        let address = self.settings.endpoint_address;
+        let started = if self.settings_broken {
+            Err("Fix the mistake in the settings file first.".into())
+        } else {
+            security::check(&self.settings).and_then(|(security, warning)| {
+                let page = self.totals.render(self.board.latest());
+                let endpoint = Endpoint::start(address, security, page)
+                    .map_err(|e| format!("{address} can't be used: {e}"))?;
+                Ok((endpoint, warning))
+            })
+        };
+        match started {
+            Ok((endpoint, warning)) => {
+                self.endpoint = Some(endpoint);
+                if let Some(warning) = warning {
+                    self.tray.warn(warning);
+                }
+            }
+            Err(problem) => self.tray.warn(format!("Endpoint is off. {problem}")),
+        }
+        self.endpoint.is_some()
+    }
+
+    fn set_password(&mut self, answer: Answer) {
+        let new = match answer {
+            Answer::Remove => None,
+            Answer::Set { user, password } => match security::hash(&password) {
+                Some(hash) => Some((user, hash)),
+                None => return self.tray.warn("Couldn't hash the password, so nothing was changed.".into()),
+            },
+        };
+        if !storage::save_password(new.as_ref().map(|(user, hash)| (user.as_str(), hash.as_str()))) {
+            let problem = "Couldn't save the password. Check the settings file for mistakes.";
+            return self.tray.warn(problem.into());
+        }
+        (self.settings.endpoint_user, self.settings.endpoint_password_hash) = new.unzip();
+        // Applies at once if the endpoint is running.
+        if self.endpoint.take().is_some() {
+            self.start_endpoint();
+            self.choose_sensors();
         }
     }
 

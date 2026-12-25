@@ -21,13 +21,15 @@ for p in packages:
     if (p["name"], "v" + p["version"]) not in linked or p["name"] == "five-c-monitor":
         continue
     folder = pathlib.Path(p["manifest_path"]).parent
-    files = [f for f in folder.iterdir() if f.name.lower() in ("license-mit", "license-mit.txt", "license")]
+    # The MIT licence where there is a choice, or else the library's only one.
+    names = ("license-mit", "license-mit.txt", "license", "license.txt")
+    files = [f for name in names for f in folder.iterdir() if f.name.lower() == name]
     if not files:
-        raise SystemExit(f"No MIT licence file found for {p['name']}")
+        raise SystemExit(f"No licence file found for {p['name']}")
     text = files[0].read_text(encoding="utf-8").replace("\r\n", "\n").strip()
     by_licence.setdefault(text, []).append(f"{p['name']} {p['version']}")
 
-parts = ["5cMonitor includes these open-source libraries, each used under the MIT licence."]
+parts = ["5cMonitor includes these open-source libraries, each used under the licence below its name."]
 for text, names in sorted(by_licence.items(), key=lambda item: item[1]):
     parts.append("=" * 78 + "\n" + "\n".join(sorted(names)) + "\n" + "-" * 78 + "\n" + text)
 pathlib.Path("THIRD-PARTY-NOTICES.txt").write_text("\n\n".join(parts) + "\n", encoding="utf-8", newline="\n")
