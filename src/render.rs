@@ -1,7 +1,7 @@
 //! Draws the Card. Direct2D runs in software here: the Card is tiny, and it keeps the GPU
 //! figures free of our own work.
 
-use crate::metrics::Row;
+use crate::metrics::{ROWS, Row};
 use windows::{
     Win32::{
         Foundation::{COLORREF, HWND, POINT, RECT, SIZE},
@@ -24,7 +24,8 @@ const TEXT_HEIGHT: f32 = 15.0;
 const GRAPH_TOP: f32 = 17.0;
 const GRAPH_HEIGHT: f32 = 9.0;
 /// Unscaled width and height.
-pub const SIZE_DIP: (f32, f32) = (WIDTH, PADDING * 2.0 + ROW * 6.0 - (ROW - GRAPH_TOP - GRAPH_HEIGHT));
+pub const SIZE_DIP: (f32, f32) =
+    (WIDTH, PADDING * 2.0 + ROW * ROWS as f32 - (ROW - GRAPH_TOP - GRAPH_HEIGHT));
 
 const BACKGROUND: (u8, u8, u8) = (20, 21, 24);
 const INK: (u8, u8, u8) = (236, 237, 240);
@@ -315,7 +316,7 @@ fn present(window: HWND, canvas: &Canvas) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::metrics::{Board, Readings, Thresholds, Throughput, Used};
+    use crate::metrics::{Board, Disk, Readings, Thresholds, Throughput, Used};
 
     /// Run with: cargo test screenshot -- --ignored
     /// Draws the README picture, Resting then Focused, to screenshot.bmp using made-up Readings.
@@ -336,6 +337,12 @@ mod tests {
                 gpu: Some((t * 2.2 - 38.0 + 8.0 * wave(0.9, 0.0)).clamp(4.0, 96.0)),
                 vram: Some(Used { used: gb(2.0 + (t / 9.0).min(5.4)), total: gb(16.0) }),
                 temperature: Some(41.0 + t * 0.45),
+                disks: Some(vec![Disk {
+                    name: "0 C:".into(),
+                    load: 30.0 * wave(0.4, 0.5),
+                    reads: 420.0 * wave(0.5, 0.2),
+                    writes: 130.0 * wave(0.3, 1.0),
+                }]),
                 net: Some(Throughput { down: 9e6 * wave(0.33, 2.0), up: 6e5 * wave(0.2, 0.0) }),
             });
         }

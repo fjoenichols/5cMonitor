@@ -1,8 +1,8 @@
 //! Reads the PC. Every sensor may fail on its own, leaving only its Metric Unavailable.
 
-use crate::metrics::{Readings, Throughput, Used};
+use crate::metrics::{Disk, Readings, Throughput, Used};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     ffi::c_void,
     time::{Duration, Instant},
 };
@@ -23,20 +23,22 @@ use windows::{
 };
 
 pub struct Sensors {
-    cpu: Option<Cpu>,
+    counters: Option<Counters>,
     net: NetMeter,
     gpu: Gpu,
 }
 
 impl Sensors {
     pub fn new() -> Self {
-        Self { cpu: Cpu::new(), net: NetMeter::default(), gpu: Gpu::default() }
+        Self { counters: Counters::new(), net: NetMeter::default(), gpu: Gpu::default() }
     }
 
     pub fn read(&mut self) -> Readings {
         let gpu = self.gpu.read();
+        let counters = self.counters.as_ref().filter(|c| c.collect());
         Readings {
-            cpu: self.cpu.as_ref().and_then(Cpu::read),
+            cpu: counters.and_then(Counters::cpu),
+            disks: counters.and_then(Counters::disks),
             ram: ram(),
             gpu: gpu.load,
             vram: gpu.memory,
@@ -46,44 +48,91 @@ impl Sensors {
     }
 }
 
-/// The same counter Task Manager shows. It passes 100% when the CPU boosts, so it is capped.
-struct Cpu {
+/// Windows' performance counters, the same ones Task Manager shows.
+struct Counters {
     query: PDH_HQUERY,
-    counter: PDH_HCOUNTER,
+    cpu: Option<PDH_HCOUNTER>,
+    disk_idle: Option<PDH_HCOUNTER>,
+    disk_reads: Option<PDH_HCOUNTER>,
+    disk_writes: Option<PDH_HCOUNTER>,
 }
 
-impl Cpu {
+impl Counters {
     fn new() -> Option<Self> {
-        let mut cpu = Cpu { query: Default::default(), counter: Default::default() };
+        let mut query = Default::default();
         unsafe {
-            if PdhOpenQueryW(None, 0, &mut cpu.query) != 0 {
+            if PdhOpenQueryW(None, 0, &mut query) != 0 {
                 return None;
             }
-            let path = w!(r"\Processor Information(_Total)\% Processor Utility");
-            if PdhAddEnglishCounterW(cpu.query, path, 0, &mut cpu.counter) != 0 {
-                return None; // Drop closes the query.
-            }
-            PdhCollectQueryData(cpu.query);
+            let add = |path| {
+                let mut counter = Default::default();
+                (PdhAddEnglishCounterW(query, path, 0, &mut counter) == 0).then_some(counter)
+            };
+            let counters = Self {
+                query,
+                cpu: add(w!(r"\Processor Information(_Total)\% Processor Utility")),
+                disk_idle: add(w!(r"\PhysicalDisk(*)\% Idle Time")),
+                disk_reads: add(w!(r"\PhysicalDisk(*)\Disk Reads/sec")),
+                disk_writes: add(w!(r"\PhysicalDisk(*)\Disk Writes/sec")),
+            };
+            PdhCollectQueryData(query);
+            Some(counters)
         }
-        Some(cpu)
     }
 
-    fn read(&self) -> Option<f64> {
+    fn collect(&self) -> bool {
+        unsafe { PdhCollectQueryData(self.query) == 0 }
+    }
+
+    /// CPU utility passes 100% when the CPU boosts, so it is capped.
+    fn cpu(&self) -> Option<f64> {
         let mut value = PDH_FMT_COUNTERVALUE::default();
         unsafe {
-            if PdhCollectQueryData(self.query) != 0
-                || PdhGetFormattedCounterValue(self.counter, PDH_FMT_DOUBLE, None, &mut value) != 0
-            {
-                return None;
-            }
-            Some(value.Anonymous.doubleValue.clamp(0.0, 100.0))
+            (PdhGetFormattedCounterValue(self.cpu?, PDH_FMT_DOUBLE, None, &mut value) == 0)
+                .then(|| value.Anonymous.doubleValue.clamp(0.0, 100.0))
         }
+    }
+
+    fn disks(&self) -> Option<Vec<Disk>> {
+        let reads = per_disk(self.disk_reads?)?;
+        let writes = per_disk(self.disk_writes?)?;
+        let idle = per_disk(self.disk_idle?)?;
+        let disk = |(name, idle): (String, f64)| {
+            let (reads, writes) = (*reads.get(&name)?, *writes.get(&name)?);
+            Some(Disk { load: (100.0 - idle).clamp(0.0, 100.0), reads, writes, name })
+        };
+        Some(idle.into_iter().filter_map(disk).collect())
     }
 }
 
-impl Drop for Cpu {
+impl Drop for Counters {
     fn drop(&mut self) {
         unsafe { PdhCloseQuery(self.query) };
+    }
+}
+
+/// A counter's value for each disk now attached, by the disk's name.
+fn per_disk(counter: PDH_HCOUNTER) -> Option<BTreeMap<String, f64>> {
+    type Item = PDH_FMT_COUNTERVALUE_ITEM_W;
+    let (mut bytes, mut count) = (0, 0);
+    unsafe {
+        if PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, None)
+            != PDH_MORE_DATA
+        {
+            return None;
+        }
+        // The names are stored after the items, in the same buffer.
+        let mut items = vec![Item::default(); (bytes as usize).div_ceil(size_of::<Item>())];
+        let to = Some(items.as_mut_ptr());
+        if PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, to) != 0 {
+            return None;
+        }
+        let value = |i: &Item| {
+            let name = i.szName.to_string().ok()?;
+            let valid = matches!(i.FmtValue.CStatus, PDH_CSTATUS_VALID_DATA | PDH_CSTATUS_NEW_DATA);
+            (valid && name != "_Total").then_some((name, i.FmtValue.Anonymous.doubleValue))
+        };
+        Some(items[..count as usize].iter().filter_map(value).collect())
     }
 }
 

@@ -2,6 +2,8 @@
 
 mod app;
 mod desktop;
+mod endpoint;
+mod exporter;
 mod layer;
 mod metrics;
 mod placement;

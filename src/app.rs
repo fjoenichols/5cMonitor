@@ -2,6 +2,8 @@
 
 use crate::{
     desktop,
+    endpoint::Endpoint,
+    exporter::Totals,
     layer::Layer,
     metrics::Board,
     placement::{self, Monitor, Position, Rect},
@@ -11,7 +13,10 @@ use crate::{
     storage,
     tray::{self, Command, TRAY_MESSAGE, Tray},
 };
-use std::cell::{Cell, RefCell};
+use std::{
+    cell::{Cell, RefCell},
+    time::Instant,
+};
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
@@ -43,6 +48,10 @@ struct App {
     settings: Settings,
     sensors: Sensors,
     board: Board,
+    last_tick: Instant,
+    totals: Totals,
+    /// Running while the user has it switched on.
+    endpoint: Option<Endpoint>,
     renderer: Renderer,
     tray: Tray,
     layer: Layer,
@@ -124,8 +133,9 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: L
                 with_app(|a| a.command(Command::ToggleFront));
             }
             WM_CONTEXTMENU => {
-                if let Some((layer, moving)) = with_app(|a| (a.layer, a.moving))
-                    && let Some(c) = tray::choose(layer, moving, storage::starts_with_windows())
+                if let Some((layer, moving, endpoint)) =
+                    with_app(|a| (a.layer, a.moving, a.endpoint.is_some()))
+                    && let Some(c) = tray::choose(layer, moving, storage::starts_with_windows(), endpoint)
                 {
                     with_app(|a| a.command(c));
                 }
@@ -168,10 +178,13 @@ impl App {
         if !register(window, &settings.hotkey) {
             tray.warn(format!("Another app is using {}. Use this icon instead.", settings.hotkey));
         }
-        Ok(Self {
+        let mut app = Self {
             window,
             sensors: Sensors::new(),
             board: Board::default(),
+            last_tick: Instant::now(),
+            totals: Totals::default(),
+            endpoint: None,
             renderer: Renderer::new()?,
             tray,
             layer: Layer::default(),
@@ -185,11 +198,22 @@ impl App {
             settings,
             focused: false,
             moving: false,
-        })
+        };
+        if storage::endpoint_wanted() {
+            app.start_endpoint();
+        }
+        Ok(app)
     }
 
     fn tick(&mut self) {
-        self.board.record(self.sensors.read());
+        let readings = self.sensors.read();
+        let now = Instant::now();
+        self.totals.add(&readings, now.duration_since(self.last_tick).as_secs_f64());
+        self.last_tick = now;
+        self.board.record(readings);
+        if let Some(endpoint) = &self.endpoint {
+            endpoint.publish(self.totals.render(self.board.latest()));
+        }
         self.tray.ensure_added();
         if MONITORS_CHANGED.take() {
             self.monitors = desktop::monitors();
@@ -327,6 +351,15 @@ impl App {
                     self.tray.warn("Couldn't change whether 5cMonitor starts with Windows.".into());
                 }
             }
+            Command::Endpoint => {
+                let on = self.endpoint.take().is_none();
+                if on && !self.start_endpoint() {
+                    return;
+                }
+                if !storage::set_endpoint_wanted(on) {
+                    self.tray.warn("Couldn't remember the Prometheus setting for next time.".into());
+                }
+            }
             Command::EditSettings => {
                 let _ = std::process::Command::new("notepad.exe").arg(storage::settings_path()).spawn();
             }
@@ -334,6 +367,15 @@ impl App {
                 let _ = unsafe { DestroyWindow(self.window) };
             }
         }
+    }
+
+    fn start_endpoint(&mut self) -> bool {
+        let address = self.settings.endpoint_address;
+        match Endpoint::start(address, self.totals.render(self.board.latest())) {
+            Ok(endpoint) => self.endpoint = Some(endpoint),
+            Err(e) => self.tray.warn(format!("Couldn't start the Prometheus endpoint on {address}. {e}")),
+        }
+        self.endpoint.is_some()
     }
 
     fn set_moving(&mut self, moving: bool) {

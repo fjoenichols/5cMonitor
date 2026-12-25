@@ -68,10 +68,22 @@ _Avoid_: System temperature
 The current download and upload rates across Physical Adapters, not a running total.
 _Avoid_: Bandwidth, usage, network speed
 
+**Disk Load**:
+The share of time a disk is busy. The Card shows the busiest disk's. It is not how full a disk is.
+_Avoid_: Disk usage, disk space
+
+**IOPS**:
+Disk operations completed each second, with reads and writes counted apart.
+_Avoid_: Disk speed, disk throughput
+
+**Endpoint**:
+The optional address where Prometheus reads the Metrics. It is off until the user switches it on.
+_Avoid_: Server, API, exporter
+
 **Physical Adapter**:
 A network adapter backed by real hardware, as opposed to one created by WSL, Hyper-V or a VPN.
 _Avoid_: Interface, connection
 
 **High**:
-The state of a Metric whose Reading is at or above its amber threshold. Throughput is never High.
+The state of a Metric whose Reading is at or above its amber threshold. Throughput and IOPS are never High.
 _Avoid_: Alert, warning, critical

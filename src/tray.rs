@@ -18,6 +18,7 @@ pub enum Command {
     ToggleHidden,
     Move,
     StartWithWindows,
+    Endpoint,
     EditSettings,
     Quit,
 }
@@ -94,7 +95,7 @@ impl Drop for Tray {
 }
 
 /// Runs its own message loop, so no app state may be borrowed while it is open.
-pub fn choose(layer: Layer, moving: bool, starts: bool) -> Option<Command> {
+pub fn choose(layer: Layer, moving: bool, starts: bool, endpoint: bool) -> Option<Command> {
     use Command::*;
     let check = |on| if on { MF_CHECKED } else { MENU_ITEM_FLAGS(0) };
     unsafe {
@@ -108,6 +109,7 @@ pub fn choose(layer: Layer, moving: bool, starts: bool) -> Option<Command> {
         add(ToggleHidden, check(false), if hidden { w!("Show") } else { w!("Hide") });
         add(Move, check(moving), w!("Move"));
         add(StartWithWindows, check(starts), w!("Start with Windows"));
+        add(Endpoint, check(endpoint), w!("Prometheus endpoint"));
         add(EditSettings, check(false), w!("Edit settings"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         add(Quit, check(false), w!("Quit"));
@@ -123,7 +125,7 @@ pub fn choose(layer: Layer, moving: bool, starts: bool) -> Option<Command> {
         let picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, owner, None);
         let _ = DestroyMenu(menu);
         let _ = DestroyWindow(owner);
-        [ToggleFront, ToggleHidden, Move, StartWithWindows, EditSettings, Quit]
+        [ToggleFront, ToggleHidden, Move, StartWithWindows, Endpoint, EditSettings, Quit]
             .into_iter()
             .find(|c| *c as i32 == picked.0)
     }

@@ -52,6 +52,20 @@ pub fn save_position(p: &Position) {
     }
 }
 
+/// The endpoint is on while this file exists. The settings file belongs to the user, so the tray
+/// menu doesn't rewrite it.
+fn endpoint_marker() -> PathBuf {
+    folder().join("endpoint-on")
+}
+
+pub fn endpoint_wanted() -> bool {
+    endpoint_marker().exists()
+}
+
+pub fn set_endpoint_wanted(on: bool) -> bool {
+    if on { fs::write(endpoint_marker(), "") } else { fs::remove_file(endpoint_marker()) }.is_ok()
+}
+
 const RUN: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
 /// Where Windows notes that the user switched a startup app off in Settings or Task Manager.
 const APPROVED: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run");

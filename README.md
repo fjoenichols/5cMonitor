@@ -4,12 +4,14 @@ A small, faint card for Windows 11 that shows how hard your PC is working, witho
 
 ![The 5cMonitor card at rest, and sharpened under the pointer, with sample readings](assets/screenshot.png)
 
-- **CPU, RAM, GPU and VRAM** against their maximums, plus **GPU temperature** and **network speed**
+- **CPU, RAM, GPU, VRAM and disk load** against their maximums, plus **GPU temperature**, **disk operations
+  per second (IOPS)** and **network speed**
 - A 60-second graph for each, updated every second
 - **Stays out of the way:** it sits on your desktop, behind your windows, and clicks pass straight through
 - **There when needed:** press **Ctrl+Alt+M** to bring it in front, and again to send it back
 - **Light:** measured at about 0.1% CPU and 28 MB of memory on a Ryzen 5 3600X
-- **Private:** makes no network connections and needs no admin rights
+- **Private:** sends nothing anywhere and needs no admin rights
+- **Prometheus endpoint**, off unless you switch it on
 
 > **GPU, VRAM and temperature need an NVIDIA card for now.** On other PCs those rows show `–`.
 > There's no CPU temperature, because Windows can't read it without a kernel driver.
@@ -31,8 +33,36 @@ your download against the `.sha256` file on the release page, or build it yourse
 - On the desktop it's faint, and sharpens when you point at it.
 - **Right-click the tray icon** to move or hide the card, edit settings, stop it starting with Windows, or quit.
 - A number turns **amber** when it's high: 90% for load and memory, 80° for temperature.
+- **DISK** is your busiest disk's active time, not how full it is. **IOPS** counts reads (R) and writes (W) on
+  all disks.
 
 The hotkey, opacity and amber levels are in the settings file. Restart 5cMonitor after changing them.
+
+### Prometheus
+
+Right-click the tray icon and tick **Prometheus endpoint**. The metrics are then at
+<http://127.0.0.1:15055/metrics>:
+
+```yaml
+scrape_configs:
+  - job_name: 5cmonitor
+    static_configs:
+      - targets: ["127.0.0.1:15055"]
+```
+
+Names start with `fivecmonitor_`, because Prometheus doesn't allow a leading digit. Each disk is listed
+separately. For example:
+
+| To see | Query |
+|---|---|
+| CPU load in % | `fivecmonitor_cpu_utilization_ratio * 100` |
+| Disk load in % | `rate(fivecmonitor_disk_busy_seconds_total[1m]) * 100` |
+| Read IOPS | `rate(fivecmonitor_disk_reads_total[1m])` |
+| Download in bytes per second | `rate(fivecmonitor_network_receive_bytes_total[1m])` |
+
+**Only this PC can read it by default.** If Prometheus runs on another computer, set
+`endpoint_address = "0.0.0.0:15055"` in the settings file, restart 5cMonitor, and allow it through Windows
+Firewall. It has no password or encryption, so only do that on a network you trust.
 
 **To uninstall:** untick **Start with Windows**, choose **Quit**, then delete the app and
 `%APPDATA%\5cMonitor`.

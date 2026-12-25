@@ -2,6 +2,7 @@
 
 use crate::metrics::Thresholds;
 use serde::Deserialize;
+use std::net::{Ipv4Addr, SocketAddr};
 
 pub const DEFAULT_FILE: &str = r#"# 5cMonitor settings. Restart 5cMonitor after changing them.
 
@@ -13,9 +14,14 @@ resting_opacity = 0.6
 focused_opacity = 0.95
 
 # When a number turns amber.
-amber_load = 90          # CPU and GPU, in %
+amber_load = 90          # CPU, GPU and disk, in %
 amber_memory = 90        # RAM and VRAM, in % of the total
 amber_temperature = 80   # in degrees C
+
+# Where Prometheus can read the metrics, once "Prometheus endpoint" is ticked in the tray menu.
+# 127.0.0.1 is this PC only. Use 0.0.0.0 to let other computers on your network read them too.
+# There is no password.
+endpoint_address = "127.0.0.1:15055"
 "#;
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -27,6 +33,7 @@ pub struct Settings {
     pub amber_load: f64,
     pub amber_memory: f64,
     pub amber_temperature: f64,
+    pub endpoint_address: SocketAddr,
 }
 
 impl Default for Settings {
@@ -38,6 +45,7 @@ impl Default for Settings {
             amber_load: 90.0,
             amber_memory: 90.0,
             amber_temperature: 80.0,
+            endpoint_address: (Ipv4Addr::LOCALHOST, 15055).into(),
         }
     }
 }
@@ -115,9 +123,14 @@ mod tests {
 
     #[test]
     fn mistakes_are_reported() {
-        for bad in
-            ["amber_lod = 75", "resting_opacity = 35", "resting_opacity = nan", "hotkey = \"M\"", "hotkey ="]
-        {
+        for bad in [
+            "amber_lod = 75",
+            "resting_opacity = 35",
+            "resting_opacity = nan",
+            "hotkey = \"M\"",
+            "hotkey =",
+            "endpoint_address = \"localhost\"",
+        ] {
             assert!(Settings::parse(bad).is_err(), "{bad}");
         }
     }
