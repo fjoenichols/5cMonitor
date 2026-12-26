@@ -48,8 +48,7 @@ impl Totals {
         out.gauge("memory_total_bytes", "Memory installed.", r.ram.map(|m| m.total as f64));
         out.gauge("gpu_utilization_ratio", "GPU load, from 0 to 1.", r.gpu.map(|v| v / 100.0));
         out.gauge("gpu_memory_used_bytes", "GPU memory in use.", r.vram.map(|m| m.used as f64));
-        let help =
-            "Memory the GPU can use. Where it shares the computer's memory, as on a Mac, that is all of it.";
+        let help = "Memory the GPU can use, including any it shares with the computer.";
         out.gauge("gpu_memory_total_bytes", help, r.vram.map(|m| m.total as f64));
         out.gauge("gpu_temperature_celsius", "GPU temperature.", r.temperature);
 

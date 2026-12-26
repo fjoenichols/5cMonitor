@@ -5,6 +5,7 @@ mod certificate;
 mod checks;
 mod counters;
 mod desktop;
+mod gpu;
 mod password;
 mod render;
 mod sensors;
