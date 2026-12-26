@@ -1,6 +1,6 @@
 //! Who may read the endpoint. Anything set up wrongly is refused, never ignored.
 
-use crate::settings::Settings;
+use crate::{platform::certificate_validity, settings::Settings};
 use argon2::{
     Argon2,
     password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
@@ -12,7 +12,6 @@ use rustls::{
     server::WebPkiClientVerifier,
 };
 use std::{path::Path, sync::Arc};
-use windows::Win32::Security::Cryptography::*;
 
 pub const DEFAULT_USER: &str = "prometheus";
 
@@ -128,7 +127,7 @@ fn certificates(setting: &str, path: &Path) -> Result<Vec<CertificateDer<'static
         return Err(bad("the file has no PEM certificate.".into()));
     }
     for c in &certificates {
-        match validity(c) {
+        match certificate_validity(c) {
             Some(0) => {}
             Some(1..) => return Err(bad("the certificate has expired.".into())),
             Some(_) => return Err(bad("the certificate isn't valid yet.".into())),
@@ -144,19 +143,6 @@ fn explain(e: rustls::pki_types::pem::Error, wanted: &str) -> String {
         Error::Io(e) => e.to_string(),
         Error::NoItemsFound => format!("the file has no PEM {wanted}."),
         _ => "the file isn't valid PEM.".into(),
-    }
-}
-
-/// Below 0 before the certificate's dates, 0 within them and above 0 after them.
-fn validity(certificate: &[u8]) -> Option<i32> {
-    unsafe {
-        let context = CertCreateCertificateContext(X509_ASN_ENCODING, certificate);
-        if context.is_null() {
-            return None;
-        }
-        let result = CertVerifyTimeValidity(None, (*context).pCertInfo);
-        let _ = CertFreeCertificateContext(Some(context));
-        Some(result)
     }
 }
 

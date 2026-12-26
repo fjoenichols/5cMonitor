@@ -1,28 +1,17 @@
 //! The notification-area icon, its messages and its menu.
 
-use crate::layer::Layer;
+use super::window::Window;
+use crate::menu::{self, Command, State};
 use windows::{
     Win32::{
         Foundation::{HWND, POINT},
         System::LibraryLoader::GetModuleHandleW,
         UI::{Shell::*, WindowsAndMessaging::*},
     },
-    core::{PCWSTR, w},
+    core::{HSTRING, PCWSTR, w},
 };
 
 pub const TRAY_MESSAGE: u32 = WM_APP + 1;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Command {
-    ToggleFront = 1,
-    ToggleHidden,
-    Move,
-    StartWithWindows,
-    Endpoint,
-    EndpointPassword,
-    EditSettings,
-    Quit,
-}
 
 pub struct Tray {
     window: HWND,
@@ -38,8 +27,8 @@ fn copy(text: &str, to: &mut [u16]) {
 }
 
 impl Tray {
-    pub fn new(window: HWND) -> Self {
-        Self { window, added: false, pending: vec![] }
+    pub fn new(window: &Window) -> Self {
+        Self { window: window.handle, added: false, pending: vec![] }
     }
 
     fn data(&self) -> NOTIFYICONDATAW {
@@ -96,25 +85,17 @@ impl Drop for Tray {
 }
 
 /// Runs its own message loop, so no app state may be borrowed while it is open.
-pub fn choose(layer: Layer, moving: bool, starts: bool, endpoint: bool) -> Option<Command> {
-    use Command::*;
-    let check = |on| if on { MF_CHECKED } else { MENU_ITEM_FLAGS(0) };
+pub fn choose(state: &State) -> Option<Command> {
+    let items = menu::items(state);
     unsafe {
         let menu = CreatePopupMenu().ok()?;
-        let add = |command: Command, flags: MENU_ITEM_FLAGS, text| {
-            let _ = AppendMenuW(menu, MF_STRING | flags, command as usize, text);
-        };
-        let front = layer == Layer::InFront;
-        add(ToggleFront, check(false), if front { w!("Send to back") } else { w!("Bring to front") });
-        let hidden = layer == Layer::Hidden;
-        add(ToggleHidden, check(false), if hidden { w!("Show") } else { w!("Hide") });
-        add(Move, check(moving), w!("Move"));
-        add(StartWithWindows, check(starts), w!("Start with Windows"));
-        add(Endpoint, check(endpoint), w!("Prometheus endpoint"));
-        add(EndpointPassword, check(false), w!("Set endpoint password..."));
-        add(EditSettings, check(false), w!("Edit settings"));
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        add(Quit, check(false), w!("Quit"));
+        for item in &items {
+            if item.command == Command::Quit {
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            }
+            let flags = if item.ticked { MF_STRING | MF_CHECKED } else { MF_STRING };
+            let _ = AppendMenuW(menu, flags, item.command as usize, &HSTRING::from(item.text));
+        }
 
         let mut at = POINT::default();
         let _ = GetCursorPos(&mut at);
@@ -127,16 +108,6 @@ pub fn choose(layer: Layer, moving: bool, starts: bool, endpoint: bool) -> Optio
         let picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, owner, None);
         let _ = DestroyMenu(menu);
         let _ = DestroyWindow(owner);
-        let all = [
-            ToggleFront,
-            ToggleHidden,
-            Move,
-            StartWithWindows,
-            Endpoint,
-            EndpointPassword,
-            EditSettings,
-            Quit,
-        ];
-        all.into_iter().find(|c| *c as i32 == picked.0)
+        items.iter().map(|i| i.command).find(|c| *c as i32 == picked.0)
     }
 }

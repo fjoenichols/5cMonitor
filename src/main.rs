@@ -2,35 +2,35 @@
 
 mod app;
 mod background;
+mod card;
 mod checks;
-mod counters;
-mod desktop;
 mod endpoint;
 mod exporter;
 mod layer;
+mod menu;
 mod metrics;
 mod password;
 mod placement;
-mod render;
+#[cfg(windows)]
+#[path = "windows/mod.rs"]
+mod platform;
+#[cfg(target_os = "macos")]
+#[path = "mac/mod.rs"]
+mod platform;
 mod security;
 mod sensors;
 mod settings;
 mod storage;
-mod tray;
 
-use windows::{
-    Win32::{
-        Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
-        System::Threading::CreateMutexW,
-    },
-    core::{Result, w},
-};
+#[cfg(not(any(windows, target_os = "macos")))]
+compile_error!("5cMonitor only runs on Windows and macOS.");
 
-fn main() -> Result<()> {
-    // Held until the process ends; a second copy sees it and leaves.
-    let _only_one = unsafe { CreateMutexW(None, false, w!("Local\\5cMonitor")) }?;
-    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        return Ok(());
-    }
-    app::run()
+#[cfg(windows)]
+fn main() -> windows::core::Result<()> {
+    platform::run()
+}
+
+#[cfg(target_os = "macos")]
+fn main() {
+    platform::run();
 }

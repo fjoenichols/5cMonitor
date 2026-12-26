@@ -9,4 +9,4 @@ The widget is always running and measures system load, so it should add as littl
 
 ## Consequences
 
-The widget only runs on Windows, and any future settings window would need its own UI approach.
+This part of the widget only runs on Windows (see [ADR 2](0002-one-app-with-native-platform-modules.md) for macOS), and any future settings window would need its own UI approach.

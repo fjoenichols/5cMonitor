@@ -1,6 +1,6 @@
 # 5cMonitor
 
-A small, faint card for Windows 11 that shows how hard your PC is working, without getting in the way.
+A small, faint card for Windows 11 and macOS that shows how hard your computer is working, without getting in the way.
 
 ![The 5cMonitor card at rest, and sharpened under the pointer, with sample readings](assets/screenshot.png)
 
@@ -8,16 +8,19 @@ A small, faint card for Windows 11 that shows how hard your PC is working, witho
 - **17 more to pick from,** including network speed, drive health, unexpected shutdowns and the busiest app
 - 60-second graphs, updated every second
 - **Stays out of the way:** it sits on your desktop, behind your windows, and clicks pass straight through
-- **There when needed:** press **Ctrl+Alt+M** to bring it in front, and again to send it back
-- **Light:** measured at under 0.1% CPU and about 29 MB of memory on a Ryzen 5 3600X
-- **Private:** none of your readings leave this PC, and it needs no admin rights. It pings `1.1.1.1` to test your
+- **There when needed:** press **Ctrl+Alt+M** (**Control+Option+M** on a Mac) to bring it in front, and again to send it back
+- **Light:** measured at under 0.1% CPU and about 29 MB of memory on a Ryzen 5 3600X, and
+  under 0.1% and about 25 MB on an M2 Pro
+- **Private:** none of your readings leave your computer, and it needs no admin rights. It pings `1.1.1.1` to test your
   connection every 5 seconds, which you can change or turn off
 - **Prometheus endpoint**, off unless you switch it on, with optional password, HTTPS and mTLS
 
-> **GPU, VRAM and temperature need an NVIDIA card for now.** On other PCs those rows show `–`.
+> **On Windows, GPU, VRAM and temperature need an NVIDIA card for now.** On other PCs those rows show `–`.
 > There's no CPU temperature, because Windows can't read it without a kernel driver.
 
 ## Install
+
+### Windows
 
 1. Download the zip from [Releases](https://github.com/fjoenichols/5cMonitor/releases).
 2. Unzip it somewhere permanent, not your Downloads folder. **It starts with Windows from there**, unless you
@@ -28,13 +31,29 @@ A small, faint card for Windows 11 that shows how hard your PC is working, witho
 probably block it if you have that on. Please don't turn Smart App Control off just for this. You can check
 your download against the `.sha256` file on the release page, or build it yourself.
 
+### Mac
+
+You need a Mac with Apple silicon and macOS 13 or later.
+
+1. Download the `mac-arm64` zip from [Releases](https://github.com/fjoenichols/5cMonitor/releases).
+2. Unzip it and move **5cMonitor** to your Applications folder. **It opens at login from there**, unless you turn
+   that off in its menu.
+3. Open it. There's no Dock icon: look for the three bars in the menu bar.
+
+**It isn't signed with an Apple developer certificate yet**, so macOS blocks it the first time. To allow it, go to
+**System Settings > Privacy & Security** and choose **Open Anyway**.
+
+macOS may ask whether 5cMonitor can find devices on your local network. It pings your router, to tell a problem at
+home from one on the internet. If you refuse, everything else still works.
+
 ## Use
 
 - **Ctrl+Alt+M**, or a click on the tray icon, brings the card in front of your windows and sends it back.
 - On the desktop it's faint, and sharpens when you point at it.
-- **Right-click the tray icon** to move or hide the card, edit settings, stop it starting with Windows, or quit.
+- **Right-click the tray icon** (on a Mac, click the menu bar icon) to move or hide the card, edit settings, stop it starting with your computer, or quit.
+- On a Mac, a warning sign in the menu bar means 5cMonitor has something to tell you. Click it to read it.
 - A number turns **amber** when it needs a look, such as a drive over 90% full.
-- **To choose what's on the card,** pick **Edit settings** from the tray menu. Remove the `#` in front of a line in
+- **To choose what's on the card,** pick **Edit settings** from that menu. Remove the `#` in front of a line in
   the `show` list to add it, and move lines to reorder them. Changes apply when you save.
   If there's a mistake in the file, 5cMonitor tells you and keeps your last working settings.
 
@@ -42,7 +61,7 @@ The hotkey, opacity and amber levels are in the same file. A few lines worth exp
 
 | Line | What it means |
 |---|---|
-| `space` | Your fullest fixed drive |
+| `space` | Your fullest fixed drive. On a Mac, free space is counted as Finder does |
 | `latency` | Your slowest disk's average response over the last 10 seconds |
 | `ping` | Time to reach `ping_target`. If it fails, it says whether your router or the internet is out of reach |
 | `loss` | Pings lost over the last 5 minutes. With a long `ping_interval`, one lost ping counts for more |
@@ -51,6 +70,17 @@ The hotkey, opacity and amber levels are in the same file. A few lines worth exp
 | `commit` | Memory promised to apps. Apps start failing when it runs out, even with RAM free |
 | `web` | "down" means no answer within 5 seconds, or an error page |
 | `backup` | Age of the newest file in `backup_folder` or any folder inside it |
+
+A few lines differ on a Mac:
+
+| Line | On a Mac |
+|---|---|
+| `disk`, `commit` | Not available, because macOS doesn't report them |
+| `temp` | The hottest spot on the GPU. Apple doesn't document it, so a new Mac may show `–` at first |
+| `vram` | Memory the GPU is using, out of the Mac's RAM, which it shares |
+| `throttle` | "OK", or "Hot" once macOS slows the Mac down |
+| `top_cpu`, `top_ram` | Only your own apps, not macOS itself |
+| `services` | Labels from `launchctl list`, such as `homebrew.mxcl.postgresql@17` |
 
 ### Prometheus
 
@@ -79,7 +109,7 @@ The busiest apps (`top_cpu` and `top_ram`) are never exported, because app names
 #### Letting another computer read it
 
 By default only this PC can. To change that, set `endpoint_address = "0.0.0.0:15055"` in the settings file
-and allow it through Windows Firewall. **It then won't start without a password or mTLS**,
+and allow it through your firewall. **It then won't start without a password or mTLS**,
 and it tells you what's missing.
 
 **With a password:** right-click the tray icon and pick **Set endpoint password...**. Only a salted hash is
@@ -116,18 +146,21 @@ scrape_configs:
 With both a password and mTLS, clients need both. Certificates are read when the endpoint starts, so untick
 and tick **Prometheus endpoint** after renewing them.
 
-**To uninstall:** untick **Start with Windows**, choose **Quit**, then delete the app and
-`%APPDATA%\5cMonitor`.
+**To uninstall:** untick **Start with Windows** or **Open at login**, choose **Quit**, then delete the app and
+`%APPDATA%\5cMonitor`, or `~/Library/Application Support/5cMonitor` on a Mac.
 
 ## Build
 
-You need [Rust](https://rustup.rs) and the Microsoft C++ build tools.
+You need [Rust](https://rustup.rs) and the Microsoft C++ build tools, or Xcode's command line tools on a Mac.
 
     cargo test
     cargo build --release
 
+On a Mac, `scripts/package.sh target/release/5cMonitor v0.2.0` then makes the app, in `dist`.
+
 If linking fails with `LNK1104`, the folder's path is too long: move the project somewhere shorter.
-`cargo test live -- --ignored --nocapture` prints real readings from your PC.
+`cargo test live -- --ignored --nocapture` prints real readings from your computer.
+Windows-only code is in `src/windows`, and Mac-only code in `src/mac`.
 
 [CONTEXT.md](CONTEXT.md) defines the project's terms, and [docs/adr](docs/adr) records its design decisions.
 
