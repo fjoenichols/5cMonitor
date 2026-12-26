@@ -1,94 +1,24 @@
 //! The user's settings file, and the hotkey syntax inside it.
 
-use crate::metrics::{Metric, Thresholds};
+use crate::{
+    metrics::{Metric, Thresholds},
+    platform,
+};
 use serde::Deserialize;
 use std::{
     net::{Ipv4Addr, SocketAddr},
     path::PathBuf,
 };
 
-macro_rules! show_block {
-    () => {
-        r#"# What the card shows, top to bottom. Remove the # to add a line, or put one in front to hide it.
-show = [
-  "cpu",          # CPU load
-  "ram",          # RAM in use
-  "gpu",          # GPU load
-  "temp",         # GPU temperature
-  "space",        # Fullest drive, in % used
-  "latency",      # Slowest disk's response time
-  "ping",         # Internet response time
+/// Written on the first run.
+pub const DEFAULT_FILE: &str = platform::DEFAULT_SETTINGS;
 
-  # "vram",       # GPU memory in use
-  # "disk",       # How busy the disk is
-  # "iops",       # Disk reads and writes per second
-  # "net",        # Network traffic
-  # "cpu_core",   # Busiest single CPU core
-  # "throttle",   # CPU being slowed down by heat or power limits
-  # "commit",     # Memory promised to apps, in % of the limit
-  # "loss",       # Lost pings, in %
-  # "net_errors", # Network errors and dropped packets
-  # "smart",      # Drive health
-  # "uptime",     # Time since the last restart
-  # "crashes",    # Unexpected shutdowns in the last 7 days
-  # "top_cpu",    # App using the most CPU
-  # "top_ram",    # App using the most RAM
-  # "services",   # Watched services that are stopped (set watch_services)
-  # "web",        # Watched web address (set watch_url)
-  # "backup",     # Age of the newest backup file (set backup_folder)
-]
-"#
-    };
+/// The part of the default file that lists the Metrics, with its comments.
+fn show_block() -> &'static str {
+    let start = DEFAULT_FILE.find("# What the card shows").unwrap_or(0);
+    let end = DEFAULT_FILE[start..].find("\n]\n").map_or(DEFAULT_FILE.len(), |at| start + at + 3);
+    &DEFAULT_FILE[start..end]
 }
-
-pub const DEFAULT_FILE: &str = concat!(
-    r#"# 5cMonitor settings. Changes apply as soon as you save this file.
-
-# Brings the card in front of your windows, and sends it back.
-hotkey = "Ctrl+Alt+M"
-
-# How solid the card is, from 0.1 to 1.0.
-resting_opacity = 0.6
-focused_opacity = 0.95
-
-"#,
-    show_block!(),
-    r#"
-# When a number turns amber.
-amber_load = 90          # CPU, busiest core, GPU and disk, in %
-amber_memory = 90        # RAM and VRAM, in % of the total
-amber_temperature = 80   # in degrees C
-amber_space = 90         # fullest drive, in % used
-amber_latency = 20       # in milliseconds
-amber_ping = 150         # in milliseconds
-amber_loss = 2           # in %
-amber_commit = 90        # in % of the limit
-
-# What some of the lines watch.
-ping_target = "1.1.1.1"  # what "ping" and "loss" test
-ping_interval = 5        # in seconds, from 1 to 300
-# watch_services = ["Spooler"]
-# watch_url = "http://localhost:8080"
-# backup_folder = 'D:\Backups'
-# amber_backup = 36      # in hours
-
-# Where Prometheus can read the metrics, once "Prometheus endpoint" is ticked in the tray menu.
-# 127.0.0.1 is this PC only. Use 0.0.0.0 to let other computers on your network read them too,
-# which also needs a password or mTLS from below.
-endpoint_address = "127.0.0.1:15055"
-
-# Password. Set it from the tray menu, which fills in the hash. Don't type a password here.
-# endpoint_user = "prometheus"
-# endpoint_password_hash = ""
-
-# HTTPS. Both files are PEM. The certificate file can include the full chain.
-# endpoint_tls_cert = 'C:\certs\5cmonitor.crt'
-# endpoint_tls_key = 'C:\certs\5cmonitor.key'
-
-# mTLS: only accept clients with a certificate signed by this CA. Needs HTTPS.
-# endpoint_client_ca = 'C:\certs\clients-ca.crt'
-"#
-);
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -124,7 +54,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            hotkey: "Ctrl+Alt+M".into(),
+            hotkey: platform::DEFAULT_HOTKEY.into(),
             resting_opacity: 0.6,
             focused_opacity: 0.95,
             show: None,
@@ -224,7 +154,7 @@ pub fn with_show_block(text: &str) -> Option<String> {
     }
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let gap = if text.ends_with('\n') { newline.to_string() } else { newline.repeat(2) };
-    let added = format!("{text}{gap}{}", show_block!().replace('\n', newline));
+    let added = format!("{text}{gap}{}", show_block().replace('\n', newline));
     Settings::parse(&added).ok()?.show.is_some().then_some(added)
 }
 
@@ -273,27 +203,29 @@ pub struct Hotkey {
     pub ctrl: bool,
     pub alt: bool,
     pub shift: bool,
-    pub win: bool,
-    /// Windows virtual-key code.
+    /// The Windows key, or Command on a Mac.
+    pub command: bool,
+    /// Windows virtual-key code, which is plain ASCII for letters and digits.
     pub key: u32,
 }
 
 impl Hotkey {
     pub fn parse(text: &str) -> Result<Self, String> {
-        let bad = || format!("hotkey \"{text}\" isn't valid; try something like \"Ctrl+Alt+M\"");
+        let bad =
+            || format!("hotkey \"{text}\" isn't valid; try something like \"{}\"", platform::DEFAULT_HOTKEY);
         let mut h = Hotkey::default();
         for part in text.split('+').map(|p| p.trim().to_ascii_uppercase()) {
             match part.as_str() {
-                "CTRL" => h.ctrl = true,
-                "ALT" => h.alt = true,
+                "CTRL" | "CONTROL" => h.ctrl = true,
+                "ALT" | "OPTION" => h.alt = true,
                 "SHIFT" => h.shift = true,
-                "WIN" => h.win = true,
+                "WIN" | "CMD" | "COMMAND" => h.command = true,
                 key if h.key == 0 => h.key = key_code(key).ok_or_else(bad)?,
                 _ => return Err(bad()),
             }
         }
         // A bare or Shift-only key would be swallowed in every other app.
-        if h.key == 0 || !(h.ctrl || h.alt || h.win) { Err(bad()) } else { Ok(h) }
+        if h.key == 0 || !(h.ctrl || h.alt || h.command) { Err(bad()) } else { Ok(h) }
     }
 }
 
@@ -331,8 +263,9 @@ mod tests {
             .collect();
         let s = Settings::parse(&text).unwrap();
         let (shown, problem) = s.shown();
-        assert_eq!((shown.len(), problem), (Metric::all().count(), None));
-        assert_eq!(s.watch_services, ["Spooler"]);
+        let offered = Metric::all().filter(|m| !platform::NEVER_AVAILABLE.contains(m));
+        assert_eq!((shown.len(), problem), (offered.count(), None));
+        assert!(!s.watch_services.is_empty());
         assert!(s.endpoint_client_ca.is_some() && s.backup_folder.is_some() && s.watch_url.is_some());
     }
 
@@ -411,6 +344,8 @@ mod tests {
         let ctrl_alt = Hotkey { ctrl: true, alt: true, ..Default::default() };
         assert_eq!(Hotkey::parse("Ctrl+Alt+M"), Ok(Hotkey { key: 0x4D, ..ctrl_alt }));
         assert_eq!(Hotkey::parse("ctrl + alt + f12"), Ok(Hotkey { key: 0x7B, ..ctrl_alt }));
+        assert_eq!(Hotkey::parse("Control+Option+M"), Hotkey::parse("Ctrl+Alt+M"));
+        assert_eq!(Hotkey::parse("Cmd+K"), Hotkey::parse("Win+K"));
         for bad in ["", "Ctrl", "Shift+M", "Ctrl+M+N", "Ctrl+F25", "Ctrl+é"] {
             assert!(Hotkey::parse(bad).is_err(), "{bad}");
         }

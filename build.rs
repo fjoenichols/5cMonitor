@@ -13,7 +13,7 @@ const MANIFEST: &str = r#"
 </assembly>
 "#;
 
-/// The ids are repeated in src/password.rs.
+/// The ids are repeated in src/windows/password.rs.
 const PASSWORD_WINDOW: &str = r#"
 #define TITLED_AND_CENTRED 0x80C808C8L // WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER | DS_SHELLFONT
 #define ALWAYS_ON_TOP 0x00000008L
@@ -41,6 +41,9 @@ END
 fn main() {
     println!("cargo:rerun-if-changed=assets/icon.ico");
     println!("cargo:rerun-if-changed=build.rs");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
     let mut res = winresource::WindowsResource::new();
     res.set_icon_with_id("assets/icon.ico", "1")
         .set("ProductName", "5cMonitor")

@@ -30,7 +30,7 @@ impl Totals {
         self.network_errors += r.net_errors.map_or(0, |e| e.new);
         for d in r.disks.iter().flatten() {
             let total = self.disks.entry(d.name.clone()).or_default();
-            total.busy_seconds += d.load / 100.0 * seconds;
+            total.busy_seconds += d.load.unwrap_or(0.0) / 100.0 * seconds;
             total.reads += d.reads * seconds;
             total.writes += d.writes * seconds;
         }
@@ -48,7 +48,8 @@ impl Totals {
         out.gauge("memory_total_bytes", "Memory installed.", r.ram.map(|m| m.total as f64));
         out.gauge("gpu_utilization_ratio", "GPU load, from 0 to 1.", r.gpu.map(|v| v / 100.0));
         out.gauge("gpu_memory_used_bytes", "GPU memory in use.", r.vram.map(|m| m.used as f64));
-        out.gauge("gpu_memory_total_bytes", "GPU memory installed.", r.vram.map(|m| m.total as f64));
+        let help = "Memory the GPU can use, including any it shares with the computer.";
+        out.gauge("gpu_memory_total_bytes", help, r.vram.map(|m| m.total as f64));
         out.gauge("gpu_temperature_celsius", "GPU temperature.", r.temperature);
 
         if r.net.is_some() {
@@ -79,10 +80,10 @@ impl Totals {
             "disk_utilization_ratio",
             "gauge",
             "Share of the last second the disk was busy, from 0 to 1.",
-            &|d| d.load / 100.0,
+            &|d| d.load.map_or(f64::NAN, |v| v / 100.0),
         );
         each("disk_busy_seconds_total", "counter", "Time the disk was busy since 5cMonitor started.", &|d| {
-            total(d).busy_seconds
+            if d.load.is_some() { total(d).busy_seconds } else { f64::NAN }
         });
         each("disk_reads_total", "counter", "Reads completed since 5cMonitor started.", &|d| {
             total(d).reads.round()
@@ -102,14 +103,20 @@ impl Totals {
         out.gauges("cpu_core_utilization_ratio", "Load of each CPU core, from 0 to 1.", cores);
         let help = "Speed the CPU is allowed, from 0 to 1. Below 1 it is held back by heat or power limits.";
         out.gauge("cpu_performance_limit_ratio", help, r.cpu_limit.map(|v| v / 100.0));
+        let heat = r.heat.map(|h| h as u8 as f64);
+        out.gauge(
+            "thermal_state",
+            "0 nominal, 1 fair, 2 serious or 3 critical. From 2, macOS slows down.",
+            heat,
+        );
         out.gauge("memory_committed_bytes", "Memory promised to apps.", r.commit.map(|c| c.used as f64));
         let help = "Most memory that can be promised to apps.";
         out.gauge("memory_commit_limit_bytes", help, r.commit.map(|c| c.total as f64));
-        out.gauge("uptime_seconds", "Time since Windows last restarted.", r.uptime_seconds);
+        out.gauge("uptime_seconds", "Time since the last restart.", r.uptime_seconds);
         let help = "Unexpected shutdowns in the last 7 days.";
         out.gauge("unexpected_shutdowns", help, r.crashes.map(f64::from));
 
-        let drives = || r.drives.iter().flatten().map(|d| (vec![("drive", d.letter.clone())], d.space));
+        let drives = || r.drives.iter().flatten().map(|d| (vec![("drive", d.name.clone())], d.space));
         let used = drives().map(|(labels, space)| (labels, space.used as f64));
         out.gauges("drive_used_bytes", "Space in use on each fixed drive.", used);
         let total = drives().map(|(labels, space)| (labels, space.total as f64));
@@ -120,11 +127,12 @@ impl Totals {
             let disk = same.map_or(h.id.clone(), |d| d.name.clone());
             (vec![("disk", disk), ("model", h.model.clone())], bit(h.healthy))
         });
-        out.gauges("disk_healthy", "1 if Windows considers the disk healthy, or 0.", health);
+        out.gauges("disk_healthy", "1 if the system considers the disk healthy, or 0.", health);
 
         if let Some(p) = r.ping {
             let to = |target: &str, v: f64| (vec![("target", target.to_string())], v);
-            let replies = [("internet", p.internet), ("router", p.router)];
+            let mut replies = vec![("internet", p.internet)];
+            replies.extend(p.router.map(|reply| ("router", reply)));
             let times = replies.iter().filter_map(|(target, reply)| Some(to(target, (*reply)?)));
             out.gauges("ping_seconds", "Time to answer the last ping.", times);
             let up = replies.iter().map(|(target, reply)| to(target, bit(reply.is_some())));
@@ -207,11 +215,11 @@ impl Page {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::metrics::{Drive, Fault, Health, NetErrors, Ping, Throughput, Used};
+    use crate::metrics::{Drive, Fault, Health, Heat, NetErrors, Ping, Throughput, Used};
     use std::time::Duration;
 
     fn disk(name: &str, load: f64, reads: f64, writes: f64) -> Disk {
-        Disk { name: name.into(), load, reads, writes, latency: None }
+        Disk { name: name.into(), load: Some(load), reads, writes, latency: None }
     }
 
     #[test]
@@ -279,6 +287,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_router_that_was_not_asked_is_left_out() {
+        let page = |router| {
+            let ping = Ping { internet: Some(0.03), router, fault: None, loss: 0.0 };
+            Totals::default().render(&Readings { ping: Some(ping), ..Default::default() })
+        };
+        assert!(!page(None).contains("router"));
+        assert!(page(None).contains("ping_success{target=\"internet\"} 1\n"));
+        assert!(page(Some(None)).contains("ping_success{target=\"router\"} 0\n"));
+        assert!(page(Some(Some(0.001))).contains("ping_success{target=\"router\"} 1\n"));
+    }
+
+    #[test]
+    fn a_disk_that_does_not_say_how_busy_it_is_still_counts_operations() {
+        let mut t = Totals::default();
+        let quiet = Disk { load: None, ..disk("disk0", 0.0, 5.0, 0.0) };
+        let r = Readings { disks: Some(vec![quiet]), heat: Some(Heat::Serious), ..Default::default() };
+        t.add(&r, 1.0);
+        let page = t.render(&r);
+        assert!(page.contains("disk_reads_total{disk=\"disk0\"} 5\n"));
+        assert!(!page.contains("busy") && !page.contains("disk_utilization"));
+        assert!(page.contains("\nfivecmonitor_thermal_state 2\n"));
+    }
+
     fn everything() -> Readings {
         let slow = Disk { latency: Some(0.0125), ..disk("0 D:", 0.0, 0.0, 0.0) };
         Readings {
@@ -288,11 +320,11 @@ mod tests {
             commit: Some(Used { used: 3, total: 4 }),
             net_errors: Some(NetErrors { last_hour: 9, new: 2 }),
             uptime_seconds: Some(60.0),
-            drives: Some(vec![Drive { letter: "C:".into(), space: Used { used: 5, total: 10 } }]),
+            drives: Some(vec![Drive { name: "C:".into(), space: Used { used: 5, total: 10 } }]),
             health: Some(vec![Health { id: "1".into(), model: "WDS".into(), healthy: false }]),
             ping: Some(Ping {
                 internet: None,
-                router: Some(0.001),
+                router: Some(Some(0.001)),
                 fault: Some(Fault::Internet),
                 loss: 25.0,
             }),

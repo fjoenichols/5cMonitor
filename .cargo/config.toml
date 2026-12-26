@@ -1,3 +1,7 @@
 # Build Microsoft's C++ runtime into the app, so it opens on PCs that don't have it installed.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# The oldest macOS the app runs on. scripts/package.sh repeats it.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "13.0"

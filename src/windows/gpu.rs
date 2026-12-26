@@ -1,10 +1,8 @@
 //! Reads the graphics card. NVIDIA's own library is used where there is one, and Windows' readings,
 //! which cover every brand, otherwise.
 
-use crate::{
-    counters::{Counter, Counters},
-    metrics::Used,
-};
+use super::counters::{Counter, Counters};
+use crate::metrics::Used;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::c_void,

@@ -16,7 +16,7 @@ use windows::{
     core::{BOOL, PCWSTR, w},
 };
 
-fn rect(r: RECT) -> Rect {
+pub fn rect(r: RECT) -> Rect {
     Rect { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
 }
 
@@ -99,12 +99,6 @@ fn is_desktop(window: HWND) -> bool {
         matches!(from_wide(&class).as_str(), "Progman" | "WorkerW")
             && FindWindowExW(Some(window), None, w!("SHELLDLL_DefView"), None).is_ok()
     }
-}
-
-pub fn window_rect(window: HWND) -> Option<Rect> {
-    let mut r = RECT::default();
-    unsafe { GetWindowRect(window, &mut r) }.ok()?;
-    Some(rect(r))
 }
 
 pub fn pointer() -> Option<(i32, i32)> {
