@@ -7,6 +7,7 @@ mod counters;
 mod desktop;
 mod endpoint;
 mod exporter;
+mod gpu;
 mod layer;
 mod metrics;
 mod password;

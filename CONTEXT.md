@@ -60,6 +60,10 @@ _Avoid_: Zero, error, N/A
 The recent Readings of a Metric, covering about the last 60 seconds.
 _Avoid_: Log, trend, graph
 
+**Built-in Graphics**:
+A GPU inside the processor, which borrows the PC's memory. Its VRAM includes what it can borrow.
+_Avoid_: iGPU, integrated card, onboard
+
 **Temperature**:
 The GPU's temperature. CPU temperature is not currently a Metric.
 _Avoid_: System temperature

@@ -4,6 +4,7 @@ use crate::{
     background::Background,
     checks::{self, TopApps},
     counters::{Counter, Counters},
+    gpu::Gpu,
     metrics::{self, Disk, Drive, Health, Metric, Readings, ServiceState, Throughput, Used},
     settings::Settings,
 };
@@ -14,18 +15,16 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::HMODULE,
         NetworkManagement::{
             IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2},
             Ndis::IfOperStatusUp,
         },
         System::{
-            LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
             ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION},
             SystemInformation::{GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX},
         },
     },
-    core::{PCSTR, PCWSTR, s, w},
+    core::{PCWSTR, w},
 };
 
 const HOUR: Duration = Duration::from_secs(3600);
@@ -355,122 +354,6 @@ fn adapters() -> Option<Vec<AdapterBytes>> {
             .collect();
         FreeMibTable(table as *const c_void);
         Some(found)
-    }
-}
-
-#[derive(Default)]
-struct GpuReadings {
-    load: Option<f64>,
-    memory: Option<Used>,
-    temperature: Option<f64>,
-}
-
-/// Reconnects now and then, so a driver update doesn't need a restart.
-#[derive(Default)]
-struct Gpu {
-    nvml: Option<Nvml>,
-    retry_at: Option<Instant>,
-}
-
-impl Gpu {
-    /// Lets go of the driver while no GPU Metric is wanted.
-    fn release(&mut self) -> GpuReadings {
-        *self = Self::default();
-        GpuReadings::default()
-    }
-
-    fn read(&mut self) -> GpuReadings {
-        let now = Instant::now();
-        if self.nvml.is_none() && self.retry_at.is_none_or(|t| now >= t) {
-            self.nvml = Nvml::connect();
-            self.retry_at = Some(now + Duration::from_secs(30));
-        }
-        let Some(nvml) = &self.nvml else { return GpuReadings::default() };
-        let r = nvml.read();
-        if r.load.is_none() && r.memory.is_none() && r.temperature.is_none() {
-            self.nvml = None;
-        }
-        r
-    }
-}
-
-type Device = *mut c_void;
-
-#[repr(C)]
-#[derive(Default)]
-struct NvmlUtilization {
-    gpu: u32,
-    memory: u32,
-}
-
-/// Version 2 reports driver-reserved memory separately, as nvidia-smi does.
-#[repr(C)]
-#[derive(Default)]
-struct NvmlMemoryV2 {
-    version: u32,
-    total: u64,
-    reserved: u64,
-    free: u64,
-    used: u64,
-}
-
-/// The parts of NVIDIA's management library we use. It ships with the graphics driver.
-struct Nvml {
-    device: Device,
-    shutdown: unsafe extern "C" fn() -> i32,
-    utilization: unsafe extern "C" fn(Device, *mut NvmlUtilization) -> i32,
-    memory: unsafe extern "C" fn(Device, *mut NvmlMemoryV2) -> i32,
-    temperature: unsafe extern "C" fn(Device, u32, *mut u32) -> i32,
-}
-
-impl Nvml {
-    fn connect() -> Option<Self> {
-        /// The caller picks an `F` that matches NVIDIA's header for `name`.
-        unsafe fn function<F: Copy>(library: HMODULE, name: PCSTR) -> Option<F> {
-            unsafe { GetProcAddress(library, name).map(|f| std::mem::transmute_copy(&f)) }
-        }
-        type Init = unsafe extern "C" fn() -> i32;
-        type ByIndex = unsafe extern "C" fn(u32, *mut Device) -> i32;
-        unsafe {
-            let library = LoadLibraryExW(w!("nvml.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
-            let init: Init = function(library, s!("nvmlInit_v2"))?;
-            let by_index: ByIndex = function(library, s!("nvmlDeviceGetHandleByIndex_v2"))?;
-            let mut nvml = Nvml {
-                device: std::ptr::null_mut(),
-                shutdown: function(library, s!("nvmlShutdown"))?,
-                utilization: function(library, s!("nvmlDeviceGetUtilizationRates"))?,
-                memory: function(library, s!("nvmlDeviceGetMemoryInfo_v2"))?,
-                temperature: function(library, s!("nvmlDeviceGetTemperature"))?,
-            };
-            if init() != 0 {
-                std::mem::forget(nvml); // Nothing to shut down.
-                return None;
-            }
-            (by_index(0, &mut nvml.device) == 0).then_some(nvml)
-        }
-    }
-
-    fn read(&self) -> GpuReadings {
-        const GPU_CORE: u32 = 0;
-        let mut load = NvmlUtilization::default();
-        let mut memory =
-            NvmlMemoryV2 { version: size_of::<NvmlMemoryV2>() as u32 | (2 << 24), ..Default::default() };
-        let mut celsius = 0;
-        unsafe {
-            GpuReadings {
-                load: ((self.utilization)(self.device, &mut load) == 0).then_some(load.gpu as f64),
-                memory: ((self.memory)(self.device, &mut memory) == 0)
-                    .then_some(Used { used: memory.used, total: memory.total }),
-                temperature: ((self.temperature)(self.device, GPU_CORE, &mut celsius) == 0)
-                    .then_some(celsius as f64),
-            }
-        }
-    }
-}
-
-impl Drop for Nvml {
-    fn drop(&mut self) {
-        unsafe { (self.shutdown)() };
     }
 }
 

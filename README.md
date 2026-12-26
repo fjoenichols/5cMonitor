@@ -14,7 +14,13 @@ A small, faint card for Windows 11 that shows how hard your PC is working, witho
   connection every 5 seconds, which you can change or turn off
 - **Prometheus endpoint**, off unless you switch it on, with optional password, HTTPS and mTLS
 
-> **GPU, VRAM and temperature need an NVIDIA card for now.** On other PCs those rows show `–`.
+> **AMD and Intel graphics are new, and only tested on an NVIDIA card so far.** Please
+> [open an issue](https://github.com/fjoenichols/5cMonitor/issues) if a number looks wrong. They use Windows' own
+> readings, the ones in Task Manager. Some graphics report no temperature, so that row shows `–`.
+> Graphics built into the processor count the memory they borrow from the PC as VRAM.
+> With two graphics cards, NVIDIA's is shown, or else the one with the most memory of its own. A laptop card
+> that's idle isn't asked for its temperature, so that it can sleep.
+>
 > There's no CPU temperature, because Windows can't read it without a kernel driver.
 
 ## Install
