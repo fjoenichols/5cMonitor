@@ -140,10 +140,10 @@ pub struct NetErrors {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Disk {
-    /// Windows' number for the disk and its drive letters, such as "1 C:".
+    /// Windows' number for the disk and its drive letters, such as "1 C:", or "disk0" on a Mac.
     pub name: String,
-    /// The share of time it was busy, in %.
-    pub load: f64,
+    /// The share of time it was busy, in %. Macs don't say.
+    pub load: Option<f64>,
     /// Operations a second.
     pub reads: f64,
     pub writes: f64,
@@ -151,14 +151,15 @@ pub struct Disk {
     pub latency: Option<f64>,
 }
 
-/// A drive letter and how full it is.
+/// A drive and how full it is.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drive {
-    pub letter: String,
+    /// "C:" on Windows, or a volume's name on a Mac.
+    pub name: String,
     pub space: Used,
 }
 
-/// Windows' own verdict on a disk.
+/// The system's own verdict on a disk.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Health {
     /// The number that starts the matching `Disk::name`.
@@ -177,7 +178,8 @@ pub enum Fault {
 pub struct Ping {
     /// Seconds for a reply, or `None` without one.
     pub internet: Option<f64>,
-    pub router: Option<f64>,
+    /// The same for the router, or `None` if there was no router to ask, as with some VPNs.
+    pub router: Option<Option<f64>>,
     /// What is unreachable, if the last ping to the internet failed.
     pub fault: Option<Fault>,
     /// Lost pings to the internet over the last 5 minutes, in %.
@@ -189,6 +191,18 @@ pub enum ServiceState {
     Running,
     Stopped,
     Missing,
+}
+
+/// How hot the whole computer is, as macOS puts it.
+#[cfg_attr(windows, allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Heat {
+    Nominal,
+    /// Warm, but not slowed down.
+    Fair,
+    /// Slowed down.
+    Serious,
+    Critical,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -206,6 +220,8 @@ pub struct Readings {
     pub cores: Option<Vec<(String, f64)>>,
     /// The speed the CPU is allowed, in % of its full speed.
     pub cpu_limit: Option<f64>,
+    /// What a Mac says instead of `cpu_limit`.
+    pub heat: Option<Heat>,
     pub ram: Option<Used>,
     pub commit: Option<Used>,
     pub gpu: Option<f64>,
@@ -396,7 +412,7 @@ fn describe(metric: Metric, r: &Readings, limits: &Thresholds, now: SystemTime) 
         Metric::Space => {
             let d = fullest(r)?;
             let percent = d.space.percent();
-            Text::new(format!("{} {percent:.0}%", d.letter), percent >= limits.space)
+            Text::new(format!("{} {percent:.0}%", shorten(&d.name, 14)), percent >= limits.space)
         }
         Metric::Latency => {
             let ms = slowest_ms(r)?;
@@ -420,10 +436,13 @@ fn describe(metric: Metric, r: &Readings, limits: &Thresholds, now: SystemTime) 
         }
         Metric::Net => Text::new(format_throughput(r.net?), false),
         Metric::CpuCore => Text::percent(busiest_core(r)?, limits.load),
-        Metric::Throttle => {
-            let limit = r.cpu_limit?;
-            if limit > 99.5 { Text::new("OK", false) } else { Text::new(format!("{limit:.0}% speed"), true) }
-        }
+        Metric::Throttle => match (r.cpu_limit, r.heat) {
+            (Some(limit), _) if limit <= 99.5 => Text::new(format!("{limit:.0}% speed"), true),
+            (_, Some(Heat::Serious)) => Text::new("Hot", true),
+            (_, Some(Heat::Critical)) => Text::new("Very hot", true),
+            (None, None) => return None,
+            _ => Text::new("OK", false),
+        },
         Metric::Commit => Text::percent(r.commit?.percent(), limits.commit),
         Metric::Loss => {
             let loss = r.ping?.loss;
@@ -489,7 +508,7 @@ fn slowest_ms(r: &Readings) -> Option<f64> {
 
 /// The busiest disk's load. An average would hide one disk that can't keep up.
 fn busiest(r: &Readings) -> Option<f64> {
-    r.disks.as_ref()?.iter().map(|d| d.load).reduce(f64::max)
+    r.disks.as_ref()?.iter().filter_map(|d| d.load).reduce(f64::max)
 }
 
 /// Reads and writes a second, across all disks.
@@ -559,7 +578,7 @@ pub mod tests {
     }
 
     fn disk(load: f64, reads: f64, writes: f64, latency: Option<f64>) -> Disk {
-        Disk { name: "0 C:".into(), load, reads, writes, latency }
+        Disk { name: "0 C:".into(), load: Some(load), reads, writes, latency }
     }
 
     fn used(used: u64, total: u64) -> Option<Used> {
@@ -641,7 +660,7 @@ pub mod tests {
 
     #[test]
     fn the_worst_drive_disk_and_core_are_shown() {
-        let drive = |letter: &str, used| Drive { letter: letter.into(), space: Used { used, total: 100 } };
+        let drive = |name: &str, used| Drive { name: name.into(), space: Used { used, total: 100 } };
         let r = Readings {
             drives: Some(vec![drive("C:", 51), drive("D:", 93), drive("E:", 7)]),
             disks: Some(vec![disk(1.0, 0.0, 0.0, Some(0.0004)), disk(97.0, 480_000.0, 9999.0, Some(0.025))]),
@@ -729,6 +748,15 @@ pub mod tests {
         let missing = vec![("NoSuchService".to_string(), ServiceState::Missing)];
         let r = Readings { services: Some(missing), ..Default::default() };
         assert_eq!(says(Services, &r), "SERVICES NoSuchSe… missing !");
+    }
+
+    #[test]
+    fn a_mac_is_only_throttled_once_it_is_hot() {
+        let heat = |h| says(Metric::Throttle, &Readings { heat: Some(h), ..Default::default() });
+        assert_eq!(heat(Heat::Nominal), "THROTTLE OK");
+        assert_eq!(heat(Heat::Fair), "THROTTLE OK");
+        assert_eq!(heat(Heat::Serious), "THROTTLE Hot !");
+        assert_eq!(heat(Heat::Critical), "THROTTLE Very hot !");
     }
 
     #[test]

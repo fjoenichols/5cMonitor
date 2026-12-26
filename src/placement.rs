@@ -1,5 +1,6 @@
 //! Where the Card sits, surviving monitors that come and go.
 
+use crate::platform::STARTS_ON_THE_LEFT;
 use serde::{Deserialize, Serialize};
 
 const MARGIN: f32 = 16.0;
@@ -69,7 +70,7 @@ pub fn place<'a>(saved: Option<&Position>, monitors: &'a [Monitor], size: (f32, 
 
 fn corner(m: &Monitor, size: (f32, f32)) -> (&Monitor, f32, f32) {
     let width = (m.work_area.right - m.work_area.left) as f32 / m.scale;
-    (m, width - size.0 - MARGIN, TOP_MARGIN)
+    (m, if STARTS_ON_THE_LEFT { MARGIN } else { width - size.0 - MARGIN }, TOP_MARGIN)
 }
 
 /// The Position to remember after the Card is dropped at `(x, y)` on `monitor`.
@@ -102,10 +103,13 @@ mod tests {
         (p.monitor.id.clone(), p.x, p.y)
     }
 
+    /// Where a Card starts across a monitor that is 1920 wide.
+    const CORNER: i32 = if STARTS_ON_THE_LEFT { 16 } else { 1920 - 180 - 16 };
+
     #[test]
-    fn starts_top_right_of_the_second_monitor() {
+    fn starts_in_the_top_corner_of_the_second_monitor() {
         let m = [monitor("B", false, 1920, 1.0), monitor("A", true, 0, 1.0)];
-        assert_eq!(at(None, &m), ("B".into(), 3840 - 180 - 16, 48));
+        assert_eq!(at(None, &m), ("B".into(), 1920 + CORNER, 48));
         assert_eq!(at(None, &m[1..]).0, "A");
     }
 
@@ -114,7 +118,7 @@ mod tests {
         let both = [monitor("A", true, 0, 1.0), monitor("B", false, 1920, 1.0)];
         let saved = remember(&both[1], 2000, 300);
         assert_eq!(at(Some(&saved), &both), ("B".into(), 2000, 300));
-        assert_eq!(at(Some(&saved), &both[..1]), ("A".into(), 1920 - 180 - 16, 48));
+        assert_eq!(at(Some(&saved), &both[..1]), ("A".into(), CORNER, 48));
         assert_eq!(at(Some(&saved), &both), ("B".into(), 2000, 300));
     }
 

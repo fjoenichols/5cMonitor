@@ -1,6 +1,6 @@
 # System Monitor Widget
 
-A small card on the desktop that shows how hard one Windows 11 PC is working, without getting in the way of other windows.
+A small card on the desktop that shows how hard one Windows 11 PC or Mac is working, without getting in the way of other windows.
 
 ## Language
 
@@ -69,11 +69,11 @@ The current download and upload rates across Physical Adapters, not a running to
 _Avoid_: Bandwidth, usage, network speed
 
 **Disk Load**:
-The share of time a disk is busy. The Card shows the busiest disk's. It is not how full a disk is.
+The share of time a disk is busy. The Card shows the busiest disk's. It is not how full a disk is. Always Unavailable on a Mac.
 _Avoid_: Disk usage, disk space
 
 **Space**:
-How full a drive letter is. The Card shows the fullest fixed drive.
+How full a drive is. The Card shows the fullest fixed drive.
 _Avoid_: Disk usage, Disk Load
 
 **Latency**:
@@ -85,7 +85,7 @@ How long the internet takes to answer. When it doesn't, the Card names what is o
 _Avoid_: Latency, lag
 
 **Commit**:
-Memory Windows has promised to apps, whether or not they use it yet. Its Capacity is RAM plus the page file.
+Memory Windows has promised to apps, whether or not they use it yet. Its Capacity is RAM plus the page file. Always Unavailable on a Mac.
 _Avoid_: Virtual memory, RAM
 
 **IOPS**:
@@ -97,7 +97,7 @@ The optional address where Prometheus reads the Metrics. It is off until the use
 _Avoid_: Server, API, exporter
 
 **Physical Adapter**:
-A network adapter backed by real hardware, as opposed to one created by WSL, Hyper-V or a VPN.
+A network adapter backed by real hardware, as opposed to one created by WSL, Hyper-V, AirDrop or a VPN.
 _Avoid_: Interface, connection
 
 **High**:

@@ -1,0 +1,68 @@
+# 5cMonitor settings. Changes apply as soon as you save this file.
+
+# Brings the card in front of your windows, and sends it back.
+hotkey = "Ctrl+Option+M"
+
+# How solid the card is, from 0.1 to 1.0.
+resting_opacity = 0.6
+focused_opacity = 0.95
+
+# What the card shows, top to bottom. Remove the # to add a line, or put one in front to hide it.
+show = [
+  "cpu",          # CPU load
+  "ram",          # RAM in use
+  "gpu",          # GPU load
+  "temp",         # GPU temperature
+  "space",        # Fullest drive, in % used
+  "latency",      # Slowest disk's response time
+  "ping",         # Internet response time
+
+  # "vram",       # Memory the GPU is using, out of the Mac's RAM
+  # "iops",       # Disk reads and writes per second
+  # "net",        # Network traffic
+  # "cpu_core",   # Busiest single CPU core
+  # "throttle",   # Mac being slowed down by heat
+  # "loss",       # Lost pings, in %
+  # "net_errors", # Network errors and dropped packets
+  # "smart",      # Drive health
+  # "uptime",     # Time since the last restart
+  # "crashes",    # Unexpected shutdowns in the last 7 days
+  # "top_cpu",    # App using the most CPU
+  # "top_ram",    # App using the most RAM
+  # "services",   # Watched services that are stopped (set watch_services)
+  # "web",        # Watched web address (set watch_url)
+  # "backup",     # Age of the newest backup file (set backup_folder)
+]
+
+# When a number turns amber.
+amber_load = 90          # CPU, busiest core and GPU, in %
+amber_memory = 90        # RAM and GPU memory, in % of the total
+amber_temperature = 80   # in degrees C
+amber_space = 90         # fullest drive, in % used
+amber_latency = 20       # in milliseconds
+amber_ping = 150         # in milliseconds
+amber_loss = 2           # in %
+
+# What some of the lines watch.
+ping_target = "1.1.1.1"  # what "ping" and "loss" test
+ping_interval = 5        # in seconds, from 1 to 300
+# watch_services = ["homebrew.mxcl.postgresql@17"]  # labels from "launchctl list"
+# watch_url = "http://localhost:8080"
+# backup_folder = '/Users/me/Backups'
+# amber_backup = 36      # in hours
+
+# Where Prometheus can read the metrics, once "Prometheus endpoint" is ticked in the menu bar icon's menu.
+# 127.0.0.1 is this Mac only. Use 0.0.0.0 to let other computers on your network read them too,
+# which also needs a password or mTLS from below.
+endpoint_address = "127.0.0.1:15055"
+
+# Password. Set it from the menu bar icon's menu, which fills in the hash. Don't type a password here.
+# endpoint_user = "prometheus"
+# endpoint_password_hash = ""
+
+# HTTPS. Both files are PEM. The certificate file can include the full chain.
+# endpoint_tls_cert = '/Users/me/certs/5cmonitor.crt'
+# endpoint_tls_key = '/Users/me/certs/5cmonitor.key'
+
+# mTLS: only accept clients with a certificate signed by this CA. Needs HTTPS.
+# endpoint_client_ca = '/Users/me/certs/clients-ca.crt'

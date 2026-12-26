@@ -1,5 +1,5 @@
 # Pushing a tag such as v0.1.0 tests and builds that version, then leaves a draft release
-# to look over and publish by hand.
+# for both Windows and macOS to look over and publish by hand.
 name: Release
 
 on:
@@ -37,3 +37,17 @@ jobs:
         run: |
           gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist/*).FullName --draft --verify-tag --generate-notes --title "5cMonitor $env:GITHUB_REF_NAME"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+  mac:
+    needs: release
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - run: scripts/package.sh target/release/5cMonitor "$GITHUB_REF_NAME"
+
+      - name: Add to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/*.zip dist/*.sha256
