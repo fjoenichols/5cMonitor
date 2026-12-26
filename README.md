@@ -162,7 +162,7 @@ You need [Rust](https://rustup.rs) and the Microsoft C++ build tools, or Xcode's
     cargo test
     cargo build --release
 
-On a Mac, `scripts/package.sh target/release/5cMonitor v0.2.0` then makes the app, in `dist`.
+On a Mac, `scripts/package.sh target/release/5cMonitor v0.3.0` then makes the app, in `dist`.
 
 If linking fails with `LNK1104`, the folder's path is too long: move the project somewhere shorter.
 `cargo test live -- --ignored --nocapture` prints real readings from your computer.
